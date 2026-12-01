@@ -225,7 +225,9 @@ fn_0800bd60:
 	.short (.L0800bf66 - .L0800bf56)/2
 	.short (.L0800c5d8 - .L0800bf56)/2
 	.short (.L0800c64c - .L0800bf56)/2
-	.short 0x03d6
+	.short (.L0800c702 - .L0800bf56)/2	@ 7 Math (until V1.4.17 the fixed number 0x03d6, V1.2.0's
+						@ distance, which in the moved code landed 8 bytes past the
+						@ case and stored 7, |CH1|, for every choice: issue 1)
 .L0800bf66:
 	ldrb.w r1, [r5, #0xf6b]
 	cmp r1, #4
@@ -938,6 +940,8 @@ fn_0800bd60:
 	lsls r1, r1, #1
 	bl zero_bytes
 	b.n .L0800c66e
+.L0800c702:				@ case 7 Math: choice [0x20001063] into the math byte 0x2000012d,
+					@ 0 (off) when that choice is already the active one
 	ldrb.w r1, [r5, #0x35]
 	ldrb.w r0, [r5, #0xf6b]
 	cmp r1, r0

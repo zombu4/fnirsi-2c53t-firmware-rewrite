@@ -123,7 +123,14 @@ detection runs it ignores these keys: status 4.
 |---|---|---|---|
 | 0x40 | GEN_SET | output on (u8), waveform (u8, 0..12, the meter's waveform list), frequency (u32 Hz, 1..50000), duty (u8 %, 0..100), amplitude (u8, 1..30 = 0.1..3.0 V) | STATE record |
 
-### 4.6 STATE record (44 bytes)
+### 4.6 STATE record (49 bytes)
+
+The record is the answer data of STATE, PAGE, KEY, the DMM / SCOPE / GEN commands and the data of
+every STATE stream frame. Fields are only ever added at its end, never moved or redefined (firmware
+1.3.3 to 1.4.17: 44 bytes, offsets 0..43; since then 49 bytes, offsets 0..43 unchanged), so the
+protocol version stays 1 and no capability bit is added: a host takes the record length from the
+frame (`length` - 3 - 1 status byte for an answer, `length` - 3 for a stream frame), reads the fields
+it knows that lie inside that length and ignores any bytes after them.
 
 | Offset | Field | Type | Content |
 |---|---|---|---|
@@ -132,7 +139,7 @@ detection runs it ignores these keys: status 4.
 | 3 | battery | u8 | level 5..100 |
 | 4 | dmm.function | u8 | as DMM_FUNCTION |
 | 5 | dmm.value | f32 | the reading as the meter has it |
-| 9 | dmm.unit | u8 | 0 none, 1 V, 2 A, 3 Ω, 4 F, 5 °C, 6 °F |
+| 9 | dmm.unit | u8 | 0 none, 1 V, 2 A, 3 Ω, 4 F, 5 °C, 6 °F; from dmm.function alone (0 in auto mode), the unit shown is at 45 |
 | 10 | dmm.decimals | u8 | digits after the point as shown |
 | 11 | reserved | u8 | 0 |
 | 12 | scope.timebase | u8 | index |
@@ -143,6 +150,16 @@ detection runs it ignores these keys: status 4.
 | 34 | time | u32 | milliseconds since the meter started |
 | 38 | scope.ch1 extra | {u8 coupling, u8 probe, u8 FFT} | |
 | 41 | scope.ch2 extra | same | |
+| 44 | dmm.status | u8 | what the meter page shows in place of the number: 0 the reading (dmm.value with dmm.decimals), 1 "AUTO", 2 ".OL" (overload), 3 blank (no reading), 4 "CAL", 5 "PAS", 6 "Er1", 7 "Er2", 8 "Er3", 9 "ErC"; dmm.value is a reading only when this is 0 |
+| 45 | dmm.shown_unit | u8 | the unit the meter page shows, in auto mode too: codes as dmm.unit (0 none, 1 V, 2 A, 3 Ω, 4 F, 5 °C, 6 °F) |
+| 46 | dmm.exponent | s8 | power of 1000 of the shown unit's prefix (-3 n, -2 u, -1 m, 0 none, 1 k, 2 M): the reading in V, A, Ω, F is dmm.value × 1000^dmm.exponent; 45 and 46 are 0 when no unit is shown (or 47 is above 13) |
+| 47 | dmm.unit_text | u8 | the meter's own unit text index behind 45 / 46: 0 mV, 1 V, 2 Ω, 3 kΩ, 4 MΩ, 5 nF, 6 uF, 7 mF, 8 F, 9 °C, 10 uA, 11 mA, 12 A, 13 °F; 0xFF no unit shown |
+| 48 | dmm.prefix | u8 | the meter's prefix step: power of 1000 above the function's smallest unit (V: 0 mV, 1 V; Ω: 0..2 from Ω; F: 0..3 from nF; A: 0..2 from uA; temperature: 0 °C, 4 °F); for the decoded form use 45 / 46 |
+
+Bytes 44..48 are copies of the meter's own bytes (status 0x2000102D, prefix step 0x2000102F, unit
+text index 0x20001030; 45 and 46 are looked up from 47 in the firmware); the meter page draws the
+number or the status text and the unit text from exactly these bytes. The record is read while the
+meter task may be updating them: bytes of two consecutive meter readings can be mixed in one record.
 
 ### 4.7 Key codes (KEY)
 

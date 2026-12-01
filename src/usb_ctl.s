@@ -1020,6 +1020,13 @@ cmd_keep_awake:
 @ V/div step 0x200000FA + n, offset 0x200000FC + n; trigger source 0x2000010E, edge 0x20000110, level
 @ 0x20000114, mode 0x2000010F; per channel coupling 0x200000F8 + n, probe 0x200000FE + n, FFT
 @ 0x20000102 + n (usb_remote.s header).
+@ Bytes 44..48, the reading as the meter page shows it (draw_arc_gauge, waveform_84.s): 44 the status
+@ byte 0x2000102D (0: the float 0x20001028 is drawn, 1..9: the text "AUTO", ".OL", " ", "CAL", "PAS",
+@ "Er1", "Er2", "Er3", "ErC" is drawn instead); 47 the unit text index 0x20001030 (d_0804c404: 0 mV,
+@ 1 V, 2 Ω, 3 kΩ, 4 MΩ, 5 nF, 6 uF, 7 mF, 8 F, 9 ℃, 10 uA, 11 mA, 12 A, 13 ℉; 0xFF: no unit drawn),
+@ written by fn_080098e0 (misc_40.s) after every meter frame, auto mode included; 45 / 46 decode it
+@ (unit_text_unit / unit_text_exp below; 0 / 0 for 0xFF or an index above 13); 48 the prefix step
+@ 0x2000102F (power of 1000 above the function's smallest unit, meter_link_39.s).
 @ ----------------------------------------------------------------------------
 	.global	build_state
 	.thumb_func
@@ -1139,7 +1146,22 @@ build_state:
 	strb	r1, [r4, #32]
 	ldrb	r1, [r0, #9]
 	strb	r1, [r4, #33]
-	ldr	r0, =TICKS			@ time (ms) at 34
+	ldr	r5, =0x2000102D			@ meter reading bytes 0x2000102D..0x20001030
+	ldrb	r0, [r5, #0]			@ status 0x2000102D at 44
+	strb	r0, [r4, #44]
+	ldrb	r0, [r5, #2]			@ prefix step 0x2000102F at 48
+	strb	r0, [r4, #48]
+	ldrb	r0, [r5, #3]			@ unit text index 0x20001030 at 47
+	strb	r0, [r4, #47]
+	cmp	r0, #14				@ 0xFF (no unit) or outside the table: 45 / 46 stay 0
+	bhs	1f
+	adr	r1, unit_text_unit		@ unit code at 45
+	ldrb	r2, [r1, r0]
+	strb	r2, [r4, #45]
+	adr	r1, unit_text_exp		@ power of 1000 at 46
+	ldrsb	r2, [r1, r0]
+	strb	r2, [r4, #46]
+1:	ldr	r0, =TICKS			@ time (ms) at 34
 	ldr	r0, [r0]
 	str	r0, [r4, #34]
 	movs	r0, #STATE_LEN
@@ -1148,6 +1170,10 @@ build_state:
 	.p2align 2
 unit_by_function:				@ PROTOCOL.md dmm.unit per dmm.function 0..12
 	.byte	0, 1, 1, 3, 1, 3, 4, 5, 6, 2, 2, 2, 2
+unit_text_unit:					@ PROTOCOL.md dmm.unit per unit text index 0..13
+	.byte	1, 1, 3, 3, 3, 4, 4, 4, 4, 5, 2, 2, 2, 6	@ mV V Ω kΩ MΩ nF uF mF F ℃ uA mA A ℉
+unit_text_exp:					@ power of 1000 of the text's prefix, per index 0..13
+	.byte	-1, 0, 0, 1, 2, -3, -2, -1, 0, 0, -2, -1, 0, 0
 	.p2align 1
 
 @ dmm_function_code - returns the PROTOCOL.md function code from 0x20001025 / 0x2000102E / 0x20001031.
@@ -1240,7 +1266,7 @@ cmd_stream:
 	.thumb_func
 stream_tick:
 	push	{r4, r5, r6, lr}
-	sub	sp, #STATE_LEN + 4
+	sub	sp, #STATE_BUF
 	ldr	r4, =V
 	ldr	r5, [r4, #V_STREAM]
 	cbz	r5, 9f
@@ -1260,7 +1286,7 @@ stream_tick:
 	movs	r1, #0x10
 	mov	r2, sp
 	bl	send_frame
-9:	add	sp, #STATE_LEN + 4
+9:	add	sp, #STATE_BUF
 	pop	{r4, r5, r6, pc}
 
 @ post_key - r0 = key code; into the key queue (the key task runs it as if the key was pressed).

@@ -1,7 +1,7 @@
 @ fn_08020e98_p2.inc - part 2 of 4 of fn_08020e98 (0x08021e98..0x08022e98, 4096 bytes)
 @ Fragment included by part 1: continues the instructions of the scope
 @ acquisition function in module scope_acq. It holds branch targets of the
-@ other parts (.L08021ea6 .L08021eda .L08021ee0 .L08021ef0 .L08021faa
+@ other parts (.L08021ea6 .L08021eda .L08021ee0 .L08021ef0 .L08021f4c .L08021f90 .L08021faa
 @ .L08021fbc .L08021fc4 .L080220c8 .L080221be .L080224ac .L080224b2
 @ .L080224d4 .L080224e0 .L0802261c .L08022624 .L08022ae4 .L08022e88
 @ .L08022e90) and calls fir_filter_rows, zero_bytes and fn_08008c60.
@@ -80,6 +80,7 @@
 	cmp	r2, r1
 	bhs.n	.L08021f1e
 	b.w	.L08022890
+.L08021f4c:				@ case 2 of the switch on byte 0x20000127 (scope_acq_43.s)
 	ldrb.w	r0, [r10, #0x32]
 	cmp	r0, #0x64
 	blo.w	.L08022ae4
@@ -102,6 +103,7 @@
 	strb.w	r0, [r10, #0x32]
 	bl	fn_08008c60
 	b.w	.L08022ae4
+.L08021f90:				@ case 3 of the switch on byte 0x20000127 (scope_acq_43.s)
 	ldrb.w	r0, [r10, #0x32]
 	cmp	r0, #0x64
 	blo.w	.L08022ae4

@@ -20,7 +20,8 @@
 	.equ	TICKS,		0x200062D4
 
 	.equ	MAX_PAYLOAD,	512
-	.equ	STATE_LEN,	44		@ STATE record (PROTOCOL.md 4.6)
+	.equ	STATE_LEN,	49		@ STATE record (PROTOCOL.md 4.6)
+	.equ	STATE_BUF,	(STATE_LEN + 7) & ~7	@ stack copy (stream_tick): 8-byte multiple, keeps sp aligned
 	.equ	PROTO_VERSION,	1
 	.equ	CAPS,		0x007FFFFF	@ bits: 0 STATE, 1 STREAM, 2 PAGE, 3 KEY, 4 GEN_SET, 5 CAL_READ,
 						@ 6 DRIVE, 7 FW update, 8 BATTERY, 9 KEEP_AWAKE, 10 MEM_READ,

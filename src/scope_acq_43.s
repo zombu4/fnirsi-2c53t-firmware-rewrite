@@ -671,8 +671,8 @@ fn_08020e98:
 .L080213b0:
 	.short (.L08022ae4 - .L080213b0)/2	@ case 0
 	.short (.L080213b8 - .L080213b0)/2	@ case 1
-	.short (.L08021ef0 + 0x5c - .L080213b0)/2	@ case 2 (0x08021f4c, lies in part 2)
-	.short (.L08021ef0 + 0xa0 - .L080213b0)/2	@ case 3 (0x08021f90, lies in part 2)
+	.short (.L08021f4c - .L080213b0)/2	@ case 2 (lies in part 2; until V1.4.17 .L08021ef0 + 0x5c)
+	.short (.L08021f90 - .L080213b0)/2	@ case 3 (lies in part 2; until V1.4.17 .L08021ef0 + 0xa0)
 .L080213b8:
 	ldrb.w r0, [r10, #0x32]	@ tick byte 0x2000012a
 	cmp r0, #0x28

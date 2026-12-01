@@ -52,10 +52,10 @@ fill_output_waveform_table:
 	.short (.L0802a7d4 - .L08029e30)/2
 	.short (.L0802a0a4 - .L08029e30)/2
 	.short (.L0802a0a4 - .L08029e30)/2
-	.short 0x0569
-	.short 0x000d
-	.short 0x000d
-	.short 0x000d
+	.short (.L0802a902 - .L08029e30)/2	@ 9 (until V1.4.17 fixed numbers 0x0569 / 0x000d; they still
+	.short (.L08029e4a - .L08029e30)/2	@ 10  matched the build, labels keep them right when code moves)
+	.short (.L08029e4a - .L08029e30)/2	@ 11
+	.short (.L08029e4a - .L08029e30)/2	@ 12
 
 @ cases 10, 11, 12 and default of the table: u16 table at 0x0804d460 + 2*i
 .L08029e4a:
