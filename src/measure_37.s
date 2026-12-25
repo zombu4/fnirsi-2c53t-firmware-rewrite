@@ -1030,13 +1030,15 @@ fft64_radix8_in_place:
 	.short 0x0000	@ padding
 
 @ ----------------------------------------------------------------------------
-@ sort_bytes_ascending - bubble sort of the unsigned bytes at 0x20000f1d.
+@ sort_bytes_ascending - bubble sort of the unsigned bytes of the screenshot list.
 @ param_1 (r0) = element count; returns nothing.
 @ If r0 < 2 returns at once. Otherwise bubble-sorts the r0 unsigned bytes at
-@ 0x20000f1d into ascending order: r0-1 passes, pass i compares bytes [j] and
-@ [j+1] for j < r0-1-i and swaps them when [j+1] < [j].
+@ SHOT_LIST 0x20033DC0 (src/parts/reserved_ram.inc; V1.2.0: 0x20000f1d, as base 0x200000f8
+@ plus offsets 0xe25 / 0xe26) into ascending order: r0-1 passes, pass i compares bytes [j]
+@ and [j+1] for j < r0-1-i and swaps them when [j+1] < [j].
 @ Both loop counters are byte variables (uxtb), so counts above 255 are not
-@ handled.
+@ handled; the list holds at most 254 (design r2 2.2), so r0-1-i <= 253.
+@ Same instruction sizes as V1.2.0 (only the base and the two offsets changed).
 @ ----------------------------------------------------------------------------
 	.section .text.sort_bytes_ascending,"ax",%progbits
 	.global sort_bytes_ascending
@@ -1047,10 +1049,10 @@ sort_bytes_ascending:
 	cmp r0, #0x2
 	it lo
 	poplo {r4, r5, r6, r7, pc}
-	movw r2, #0xf8
+	movw r2, #0x3dc0		@ SHOT_LIST 0x20033DC0
 	sub.w r12, r0, #0x1
 	movs r1, #0x0
-	movt r2, #0x2000
+	movt r2, #0x2003
 	mov.w lr, #0x0
 	b.n .L08030884
 .L08030878:
@@ -1074,12 +1076,12 @@ sort_bytes_ascending:
 	ble.n .L08030878
 .L0803089c:
 	adds r6, r2, r4
-	ldrb.w r4, [r6, #0xe25]
-	ldrb.w r5, [r6, #0xe26]
+	ldrb.w r4, [r6, #0x0]		@ list[j]
+	ldrb.w r5, [r6, #0x1]		@ list[j + 1]
 	cmp r4, r5
 	bls.n .L08030894
-	addw r7, r6, #0xe25
-	addw r6, r6, #0xe26
+	addw r7, r6, #0x0
+	addw r6, r6, #0x1
 	strb r5, [r7, #0x0]
 	strb r4, [r6, #0x0]
 	b.n .L08030894

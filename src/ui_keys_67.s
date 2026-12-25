@@ -5,6 +5,8 @@
 	.fpu fpv4-sp-d16
 	.thumb
 
+	.include "src/parts/reserved_ram.inc"
+
 @ ----------------------------------------------------------------------------
 @ fn_0800cfcc - key handler, dispatch on the low byte of the word at 0x20001060.
 @ No parameters. Purpose not determined from the code.
@@ -170,7 +172,8 @@ fn_0800cfcc:
 @ No parameters. Purpose not determined from the code.
 @ state 5: when [0x20000f14]==0 and [0x20000f13]!=0: if [0x20000f12]==0 sets it to
 @   1, clears the words [0x20000f0a] and [0x20000f0e] and sets bit
-@   ([0x20000f15]%6) of byte [0x20000f0a+[0x20000f15]/6], else clears
+@   ([0x20000f15]%6) of byte [0x20000f0a+[0x20000f15]/6] (this firmware: sel_clear
+@   and SHOT_SEL 0x20033EC0, design r2 2.2), else clears
 @   [0x20000f12]; sends 0x28 and 0x26 to queue [0x20002d6c].
 @ state 2: when the low byte of [0x2000010c]==3 or [0x2000044c]&0xf>2 toggles bit7
 @   of [0x2000044c] and sends 2.
@@ -286,9 +289,9 @@ fn_0800d120:
 	movs r3, #0
 	sub.w r6, r2, r2, lsl #2
 	strb.w r1, [r5, #0xe1a]
-	str.w r3, [r5, #0xe16]
-	str.w r3, [r5, #0xe12]
-	addw r3, r5, #0xe12
+	bl sel_clear			@ screenshots.s: all marks 0 (V1.2.0: two str.w of r3 = 0 to 0x20000f0a..11)
+	movw r3, #(SHOT_SEL & 0xffff)
+	movt r3, #(SHOT_SEL >> 16)	@ r3 = SHOT_SEL (V1.2.0: 0x20000f0a)
 	add.w r0, r0, r6, lsl #1	@ r0 = [0x20000f15] % 6
 	uxtb r0, r0
 	ldrb r6, [r3, r2]
@@ -373,6 +376,8 @@ fn_0800d120:
 @ No parameters. Purpose not determined from the code.
 @ state 5: when [0x20000f14]==0 and [0x20000f13]!=0: sets [0x20000f12] to 1 when it
 @   was 2 else 2, sets the words [0x20000f0a] and [0x20000f0e] to 0 (when it was 2)
+@   (this firmware: sel_fill, which clears or marks the [0x20000f13] screenshots in
+@   SHOT_SEL, design r2 2.2)
 @   or 0x3f3f3f3f, sends 0x26 and 0x28 to queue [0x20002d6c].
 @ state 2: increments [0x2000044c]; wraps the low nibble to 0 when it is 3 and
 @   ([0x20000332]==0 or [0x2000012c]==1), and when bits 2..3 are set; sets
@@ -424,8 +429,7 @@ fn_0800d2f8:
 	movw r4, #0x2d53
 	movt r5, #0x2000
 	strb.w r2, [r0, #0xe1a]
-	str.w r1, [r0, #0xe16]
-	str.w r1, [r0, #0xe12]
+	bl sel_fill			@ screenshots.s: r1 = 0 clears, else marks every screenshot (V1.2.0: r1 to 0x20000f0a..11)
 	movt r4, #0x2000
 	movs r1, #0x26
 	ldr r0, [r5]
@@ -500,7 +504,8 @@ fn_0800d2f8:
 @ state 2: stores the word 0x00050109 ([0x20001060]=9,[0x20001061]=1,
 @   [0x20001062]=5), sets [0x2000044d]=1, calls send_state_message_sequence (08012908).
 @ state 5: when [0x20000f14]==0 and [0x20000f12]!=0 and any of the bytes
-@   [0x20000f0a..0x20000f11] is nonzero sets [0x20000f14]=2 and sends 0x2a to
+@   [0x20000f0a..0x20000f11] (this firmware: any of the 43 bytes of SHOT_SEL, sel_any)
+@   is nonzero sets [0x20000f14]=2 and sends 0x2a to
 @   queue [0x20002d6c].
 @ state 6: when [0x20000f14]==0 does the same.
 @ state 9: returns when [0x2000044d]==0; when [0x20001062]==5 clears [0x2000044d],
@@ -554,21 +559,9 @@ fn_0800d418:
 	cbnz r1, .L0800d4d4
 	ldrb.w r1, [r0, #0xe1a]
 	cbz r1, .L0800d4d4
-	ldrb.w r1, [r0, #0xe12]
-	ldrb.w r2, [r0, #0xe13]
-	ldrb.w r3, [r0, #0xe14]
-	ldrb.w r4, [r0, #0xe15]
-	orrs r1, r2
-	orrs r1, r3
-	ldrb.w r2, [r0, #0xe16]
-	orrs r1, r4
-	ldrb.w r3, [r0, #0xe17]
-	orrs r1, r2
-	ldrb.w r2, [r0, #0xe18]
-	orrs r1, r3
-	ldrb.w r3, [r0, #0xe19]
-	orrs r1, r2
-	orrs r1, r3
+	bl sel_any			@ screenshots.s: r1 = OR of the 43 mark bytes, Z when 0; r0 kept
+	nop				@ keeps the flags; V1.2.0 ORed the 8 bytes 0x20000f0a..11 here in 46
+					@ bytes, these are 6: the section is 40 shorter, a multiple of 4
 	beq.n .L0800d4d4
 .L0800d4a4:
 	movs r1, #2
@@ -635,7 +628,7 @@ fn_0800d418:
 @ state 2: stores the word 0x00020109 ([0x20001060]=9,[0x20001061]=1,
 @   [0x20001062]=2), sets [0x2000044d]=1, calls send_state_message_sequence.
 @ state 5: sets [0x20001060]=2 keeping bytes 1..3, clears the halfword
-@   [0x20000f14], the words [0x20000f0a],[0x20000f0e] and the byte [0x20000f12],
+@   [0x20000f14], the words [0x20000f0a],[0x20000f0e] (this firmware: sel_clear) and the byte [0x20000f12],
 @   calls 08012908.
 @ state 6: sets [0x20001060]=5 keeping bytes 1..3, calls 08012908.
 @ state 9: returns when [0x2000044d]==0; when [0x20001062]==2 clears it, sets
@@ -694,8 +687,7 @@ fn_0800d548:
 	strb.w r1, [r0, #0xf68]
 	movs r1, #0
 	strh.w r1, [r0, #0xe1c]
-	str.w r1, [r0, #0xe12]
-	str.w r1, [r0, #0xe16]
+	bl sel_clear			@ screenshots.s: all marks 0 (V1.2.0: two str.w to 0x20000f0a..11)
 	strb.w r1, [r0, #0xe1a]
 	pop.w {r4, r5, r7, lr}
 	b.w send_state_message_sequence
@@ -976,7 +968,7 @@ fn_0800d7e4:
 @   ([0x20001060]=0,[0x20001061]=2).
 @ state 4: stores the halfword 0x0300 ([0x20001060]=0,[0x20001061]=3).
 @ states 5 and 6: clear the halfword [0x20000f14], the words [0x20000f0a] and
-@   [0x20000f0e], the byte [0x20000f12] and store 0x0100.
+@   [0x20000f0e] (this firmware: sel_clear), the byte [0x20000f12] and store 0x0100.
 @ state 9: clears [0x2000044d] and stores the word 0x00000100.
 @ ----------------------------------------------------------------------------
 	.section .text.fn_0800d834,"ax",%progbits
@@ -1010,8 +1002,7 @@ fn_0800d834:
 	mov.w r1, #0x100
 	strh.w r0, [r4, #0xe1c]
 	strh.w r1, [r4, #0xf68]
-	str.w r0, [r4, #0xe12]
-	str.w r0, [r4, #0xe16]
+	bl sel_clear			@ screenshots.s: all marks 0 (V1.2.0: two str.w to 0x20000f0a..11)
 	strb.w r0, [r4, #0xe1a]
 	b.n .L0800d93e
 .L0800d874:
@@ -1619,12 +1610,21 @@ fn_0800d954:
 	vadd.f32 s0, s0, s2
 	vcvt.u32.f32 s0, s0
 	vstr s0, [r8]
+	@ Running (0x20000126): 0x20000124 = 100, and at timebase index 0x14 and above (0x20000125) the
+	@ trace start / count word 0x20000eac = 0x012d (start 301, count 0), as the ordinary offset step
+	@ does (ui_keys_63.s:683-689). V1.2.0 left the word unchanged here, so in that mode the trace kept
+	@ samples taken at the old offset after the reset (FNIRSI V1.3.0 changelog item 4, quoted in GitHub issue 4; tests/test_scope_items.py k1).
 	ldrb.w r0, [r9, #0x2e]
-	movs r1, #0
-	cmp r0, #0
-	itt ne
-	movne r0, #0x64
-	strbne.w r0, [r9, #0x2c]
+	cbz r0, 1f
+	movs r0, #0x64
+	strb.w r0, [r9, #0x2c]
+	ldrb.w r0, [r9, #0x2d]
+	cmp r0, #0x14
+	itt cs
+	movwcs r0, #0x12d
+	strcs.w r0, [r9, #0xdb4]
+1:	movs r1, #0
+	nop					@ keeps the size change a multiple of 4 (vendor-order section)
 	movw r0, #0x2d80
 	movt r0, #0x2000
 	ldr r0, [r0]

@@ -5,6 +5,8 @@
 	.fpu fpv4-sp-d16
 	.thumb
 
+	.include "src/parts/reserved_ram.inc"
+
 @ ----------------------------------------------------------------------------
 @ fn_0800a900 - No parameters. Function on the state byte [0x20001060] that
 @ lowers values (the mirror of 0800a148, which raises them). Queue sends use
@@ -854,11 +856,12 @@ fn_0800a900:
 	.word 0x00000000, 0x40240000	@ double 10.0
 .L0800b1d8:
 	@ limit table (state 4, indexed by the system settings item [0x20001062]&0xf):
-	@ highest value [0x20001063] of item 0 Sound and light (row 0 / 1), 1 Startup on
-	@ Boot (4 choices), 2 Auto Shutdown (4 choices), 3 USB Sharing, 4 About, 5 Factory
-	@ Reset (2 buttons); bytes 6, 7 belong to no item (V1.2.0 had the language item 0,
-	@ limit 1, in front)
-	.byte 0x01, 0x03, 0x03, 0x00, 0x00, 0x01, 0x00, 0x00
+	@ highest value [0x20001063] of item 0 Sound and light (rows 0 sound / 1 backlight /
+	@ 2 grid brightness), 1 Startup on Boot (5 choices, 4 = Last used), 2 Auto Shutdown
+	@ (4 choices), 3 USB Sharing, 4 About, 5 Factory Reset (2 buttons); bytes 6, 7 belong
+	@ to no item (V1.2.0 had the language item 0, limit 1, in front; its bytes 0 and 1 were
+	@ 1 and 3: the grid row and "Last used" are this firmware's, design r2 2.4 / 2.6)
+	.byte 0x02, 0x04, 0x03, 0x00, 0x00, 0x01, 0x00, 0x00
 .L0800b1e0:
 	.word 0x43480000	@ float 200.0
 .L0800b1e4:
@@ -895,7 +898,8 @@ fn_0800a900:
 @   Sound and light; 1 in V1.2.0, which had the language item 0) lowers byte
 @   [0x2000105a] by 1 when nonzero ([0x20001063]==0) or otherwise byte
 @   [0x20001059] by 5 when it is at least 26 (written to 0x40015034) and
-@   sends 0x21.
+@   sends 0x21. This firmware: [0x20001063]==2 (grid brightness row) lowers the
+@   grid level instead, down to 1 (sl_dec_row at the end of this function).
 @ State 5: lowers [0x20000f15] (sends 0x27,0x28).
 @ State 6: lowers [0x20000f15] (sends 0x29).
 @ State 9: lowers [0x20001063] (by 0x40 or 4) and sends 0x14.
@@ -1117,8 +1121,9 @@ fn_0800b1f8:
 	ldrb.w r0, [r5, #0xf6b]
 	cmp r0, #0
 	beq.n .L0800b538
-	ldrb.w r0, [r5, #0xf61]
-	cmp r0, #0x1a
+	b.w sl_dec_row			@ row 1 backlight or row 2 grid (below; same 6 bytes as
+	.short 0xbf00			@ the vendor's ldrb.w / cmp, so nothing here moves); padding
+.Lsl_dec_back:
 	blo.w .L0800b7c4
 	subs r0, #5
 	movw r1, #0x5034
@@ -1438,3 +1443,30 @@ fn_0800b1f8:
 	pop {r4, r5, r6, r7, pc}
 .L0800b7c8:
 	.word 0x43480000	@ float 200.0
+
+@ sl_dec_row - state 4, item Sound and light, key 13 on row 1 or 2 (this firmware; design r2 2.6,
+@ appended after the function so nothing in it moves). Reached by b.w from fn_0800b1f8 with r0 = the
+@ row [0x20001063] (non-zero), r5 = 0x200000f8 and the function's frame (sub sp 0x14, r4-r7 / lr
+@ pushed). Row 1 (backlight): does the vendor's two instructions (r0 = [0x20001059], cmp r0, 0x1a)
+@ and returns to .Lsl_dec_back, whose blo.w and the rest of the vendor's row-1 path follow. Row 2 (grid
+@ brightness): level = GRIDLVL (V2 + V2_GRIDLVL, src/parts/reserved_ram.inc; 0 counts as 5); at
+@ level 1 returns like the vendor's other rows at their limit (.L0800b7c4: no redraw); else stores
+@ level - 1 and continues at .L0800b548 (display code 0x21: the page is redrawn). Clobbers r0, r1.
+	.thumb_func
+sl_dec_row:
+	cmp r0, #2
+	beq.n 1f
+	ldrb.w r0, [r5, #0xf61]
+	cmp r0, #0x1a
+	b.w .Lsl_dec_back
+1:	movw r1, #((V2 + V2_GRIDLVL) & 0xffff)
+	movt r1, #((V2 + V2_GRIDLVL) >> 16)
+	ldrb r0, [r1]
+	cmp r0, #0
+	it eq
+	moveq r0, #5
+	cmp r0, #1
+	bls.w .L0800b7c4
+	subs r0, #1
+	strb r0, [r1]
+	b.w .L0800b548

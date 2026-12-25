@@ -326,13 +326,16 @@ settings_buffer_alloc:
 @ settings_pack_done - in save_settings_to_flash_body, r10 = buffer, r1 = the last packed word:
 @ stores it at +0x12C, compares the 0x200 buffer bytes with the page 0x08006000. Equal: Z set and
 @ r4 = 0x40015434 (what the body's skip label .L08029d0c expects); different: Z clear, r4 kept. r0..r3
-@ kept (the body's flash part writes r4 before it reads it).
+@ kept (the body's flash part writes r4 before it reads it). Before the compare, record_pack
+@ (src/settings_record.s) writes this firmware's settings record into buffer 0x130..0x13F (design r2
+@ 2.1); it uses r0-r3, r12 only, r12 is not used by the callers after this call.
 	.global	settings_pack_done
 	.thumb_func
 	.type	settings_pack_done, %function
 settings_pack_done:
 	str	r1, [r10, #0x12C]
 	push	{r0, r1, r2, r3, r5, lr}
+	bl	record_pack
 	ldr	r0, =0x08006000
 	movs	r1, #0
 1:	ldr	r2, [r0, r1]

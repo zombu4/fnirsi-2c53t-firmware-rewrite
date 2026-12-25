@@ -42,9 +42,10 @@
 @   3 FFT; item 5 trigger: 0 mode, 1 edge, 2 source); the menu redraws (display codes 0x13 / 0x14,
 @   fn_080103f4 / fn_08010584) return at once unless the page is 9.
 @ - Settings: backlight 0x20001059 (25..100, also written to 0x40015034), sound 0x2000105A (0..10),
-@   startup option 0x2000105C (0..2, the menu's three entries), auto shutdown 0x2000105D (0 off,
-@   1..3); save_settings_to_flash (settings_53.s) writes the settings page and ends in
-@   settings_saved.
+@   startup option 0x2000105C (0..4: the menu's entries None, Multimeter, Oscilloscope, Signal
+@   Generator and this firmware's Last used), auto shutdown 0x2000105D (0 off, 1..3), grid
+@   brightness V2 + V2_GRIDLVL (1..10, src/parts/reserved_ram.inc); save_settings_to_flash
+@   (settings_53.s) writes the settings page and ends in settings_saved.
 @ - Screen read-back: fn_080097e8 (lcd_hw_27.s) reads the rectangle of the record 0x20008350 (x, y,
 @   w, h halfwords, +8 buffer) from the LCD as RGB565.
 @ - Files: file_open (mode 1 read, 10 write + create / truncate), file_read / file_write (r3 = count),
@@ -61,6 +62,7 @@
 
 	.include "common/layout.inc"
 	.include "src/parts/usb_ctl.inc"
+	.include "src/parts/reserved_ram.inc"
 
 	.equ	DMM_INDEX,	0x20001025
 	.equ	DMM_SUB,	0x2000102E
@@ -102,8 +104,11 @@
 @ ============================================================================
 
 @ key_task_dispatch - called by the key task's dispatcher with r0 = received code (keys_26.s).
-@ REMOTE_CODE runs the posted job; other codes are recorded for the KEY_PRESSED event and go to the
-@ vendor handler of the key table d_08046548 (code n -> word n - 1), as the dispatcher did itself.
+@ REMOTE_CODE runs the posted job; RESTORE_CODE (posted by meter_track) runs meter_restore; other
+@ codes are recorded for the KEY_PRESSED event and go to the vendor handler of the key table
+@ d_08046548 (code n -> word n - 1), as the dispatcher did itself. The meter's function keys 2
+@ (auto), 4 (sub-function / unit), 13 and 14 (index - 1 / + 1) on UI page 1 (page byte & 0x7F, n6)
+@ go through meter_key, which records the function they chose in FSAVE (design r2 2.3).
 	.global	key_task_dispatch
 	.thumb_func
 	.type	key_task_dispatch, %function
@@ -112,12 +117,103 @@ key_task_dispatch:
 	bne	1f
 	movs	r0, #V_KJOB
 	b	run_posted_job
-1:	push	{r0, lr}
+1:	cmp	r0, #RESTORE_CODE
+	beq	meter_restore
+	push	{r0, lr}
 	bl	key_event_record
 	pop	{r0, lr}
-	ldr	r1, =d_08046548 - 4
+	cmp	r0, #2				@ meter function keys 2, 4, 13, 14
+	beq	3f
+	cmp	r0, #4
+	beq	3f
+	cmp	r0, #13
+	beq	3f
+	cmp	r0, #14
+	bne	2f
+3:	ldr	r1, =UI_PAGE
+	ldrb	r1, [r1]
+	and	r1, r1, #0x7F
+	cmp	r1, #1
+	beq	meter_key			@ on the meter page
+2:	ldr	r1, =d_08046548 - 4
 	ldr	r1, [r1, r0, lsl #2]
 	bx	r1
+
+@ meter_key - r0 = key code 2, 4, 13 or 14, UI page 1 (key task, from key_task_dispatch). b :=
+@ dmm_function_code; runs the vendor handler of the key; then, when the page is still 1 (& 0x7F):
+@ a := dmm_function_code; a <= 12 and (a != b, or key 2 with a = 0) -> FSAVE := a + 1 (n5), then
+@ RST := 0 (a pending restore would undo the user's choice; FSAVE first, n6). A handler muted by the
+@ automatic detection leaves a = b and records nothing. Returns to the dispatcher's loop. Clobbers
+@ r0-r3, r12 (as the vendor handlers do); keeps r4-r11. (design r2 2.3)
+	.thumb_func
+	.type	meter_key, %function
+meter_key:
+	push	{r4, r5, r6, lr}
+	mov	r4, r0
+	bl	dmm_function_code
+	mov	r5, r0				@ b: function before the key
+	ldr	r1, =d_08046548 - 4
+	ldr	r1, [r1, r4, lsl #2]
+	blx	r1				@ the vendor key handler
+	ldr	r0, =UI_PAGE
+	ldrb	r0, [r0]
+	and	r0, r0, #0x7F
+	cmp	r0, #1
+	bne	9f
+	bl	dmm_function_code		@ a: function after the key
+	cmp	r0, #12
+	bhi	9f
+	cmp	r0, r5
+	bne	5f
+	cmp	r4, #2				@ unchanged: recorded only for key 2 (auto) at auto
+	bne	9f
+	cmp	r0, #0
+	bne	9f
+5:	ldr	r1, =V2
+	adds	r0, #1
+	strb	r0, [r1, #V2_FSAVE]
+	movs	r0, #0
+	strb	r0, [r1, #V2_RST]
+9:	pop	{r4, r5, r6, pc}
+
+@ meter_restore - key task, code RESTORE_CODE (posted by meter_track; runs on the key task's stack,
+@ not the job stack, which display jobs share). RST != 2 -> returns. The meter not ready
+@ (dmm_ready != 0: other page or automatic detection) -> RST := 1 (meter_track posts again when its
+@ gates open). Else dmm_function_set(FSAVE - 1): status 0 -> RST := 0; any other -> TRIES + 1 and
+@ RST := 0 at 3 tries (give up: the meter stays as it is, FSAVE is kept), else 1. FSAVE is never
+@ written here, so a dropped or failed restore keeps the saved function (M4). Clobbers r0-r3, r12;
+@ keeps r4-r11. (design r2 2.3)
+	.thumb_func
+	.type	meter_restore, %function
+meter_restore:
+	push	{r4, lr}
+	ldr	r4, =V2
+	ldrb	r0, [r4, #V2_RST]
+	cmp	r0, #2
+	bne	9f
+	bl	dmm_ready
+	cbz	r0, 1f
+	movs	r0, #1				@ not ready: post again later
+	strb	r0, [r4, #V2_RST]
+	b	9f
+1:	ldrb	r0, [r4, #V2_FSAVE]
+	subs	r0, #1				@ function 0..12
+	cmp	r0, #12
+	bhi	8f				@ none saved
+	bl	dmm_function_set
+	cbz	r0, 8f
+	ldrb	r0, [r4, #V2_TRIES]		@ failed
+	adds	r0, #1
+	strb	r0, [r4, #V2_TRIES]
+	cmp	r0, #3
+	ite	hs
+	movhs	r0, #0				@ give up
+	movlo	r0, #1				@ try again
+	strb	r0, [r4, #V2_RST]
+	b	9f
+8:	movs	r0, #0				@ restored (or nothing to restore)
+	strb	r0, [r4, #V2_RST]
+9:	pop	{r4, pc}
 
 @ display_task_dispatch - called by the display task's dispatcher with r0 = received code
 @ (ui_keys_68.s). REMOTE_CODE runs the posted job; other codes go to the vendor table d_0804be74
@@ -325,13 +421,33 @@ byte_is_set:
 	movne	r0, #1
 	bx	lr
 
-@ job_dmm_function - r0 = payload {function}. Steps the meter index with keys 14 / 13 the short way
-@ round (at most 8 steps), then sets the sub-function or temperature unit with key 4; verifies the
-@ result with dmm_function_code. Function 0 (auto) is key 2.
+@ job_dmm_function - r0 = payload {function}. dmm_function_set(function); on status 0 the function
+@ counts as the user's choice (owner decision 3): FSAVE := function + 1, then RST := 0 (n6).
+@ Returns the status. (design r2 2.3)
 	.thumb_func
 job_dmm_function:
+	push	{r4, lr}
+	ldrb	r4, [r0]
+	mov	r0, r4
+	bl	dmm_function_set
+	cbnz	r0, 9f
+	ldr	r1, =V2
+	adds	r2, r4, #1
+	strb	r2, [r1, #V2_FSAVE]
+	strb	r0, [r1, #V2_RST]		@ r0 = 0
+9:	pop	{r4, pc}
+
+@ dmm_function_set - r0 = function 0..12 (PROTOCOL.md). Steps the meter index with keys 14 / 13 the
+@ short way round (at most 8 steps), then sets the sub-function or temperature unit with key 4;
+@ verifies the result with dmm_function_code. Function 0 (auto) is key 2. Returns 0 when the meter
+@ shows the function, 4 when not, or dmm_ready's 3 / 4 (other page / detection: no key pressed).
+@ It is the former body of job_dmm_function, shared with meter_restore (design r2 2.3). Clobbers
+@ r0-r3, r12; keeps r4-r11.
+	.thumb_func
+	.type	dmm_function_set, %function
+dmm_function_set:
 	push	{r4, r5, r6, lr}
-	ldrb	r4, [r0]			@ r4 = requested function
+	mov	r4, r0				@ r4 = requested function
 	bl	dmm_ready
 	cmp	r0, #0
 	bne	9f
@@ -390,6 +506,8 @@ dmm_index_of:					@ meter index per PROTOCOL.md function 0..12
 dmm_sub_of:					@ sub-function per function (1 DC / diode, 2 AC / continuity)
 	.byte	0, 1, 2, 2, 1, 0, 0, 0, 0, 1, 2, 1, 2
 	.p2align 1
+	.ltorg					@ literals of the code above (the section is longer than the
+						@ 4 KB reach of ldr from its start to the pool at its end)
 
 @ job_dmm_hold / job_dmm_relative - r0 = payload {on}. Presses key 15 / 7 when the flag differs;
 @ status 3 when the key handler did not change it (relative is refused by the meter for auto, diode /
@@ -993,7 +1111,7 @@ cmd_scope_wave:
 @ Settings (PROTOCOL.md 4.8)
 @ ============================================================================
 
-@ SETTINGS_GET: backlight, sound, auto shutdown, startup option.
+@ SETTINGS_GET: backlight, sound, auto shutdown, startup option, grid brightness.
 	.global	cmd_settings_get
 	.thumb_func
 cmd_settings_get:
@@ -1001,7 +1119,9 @@ cmd_settings_get:
 	bl	settings_answer
 	pop	{r4, pc}
 
-@ settings_answer - answers status 0 and the four settings.
+@ settings_answer - answers status 0 and the five settings: backlight, sound, auto shutdown, startup
+@ option 0..4, grid brightness 1..10 (GRIDLVL, 0 -> 5 and above 10 -> 10 as the grid draws it;
+@ design r2 2.5). 6 bytes.
 	.thumb_func
 settings_answer:
 	ldr	r2, =ANSWER
@@ -1014,19 +1134,36 @@ settings_answer:
 	strb	r1, [r2, #3]
 	ldrb	r1, [r0, #3]			@ 0x2000105C startup option
 	strb	r1, [r2, #4]
+	ldr	r0, =V2
+	ldrb	r1, [r0, #V2_GRIDLVL]		@ grid brightness
+	cmp	r1, #0
+	it	eq
+	moveq	r1, #5
+	cmp	r1, #10
+	it	hi
+	movhi	r1, #10
+	strb	r1, [r2, #5]
 	movs	r0, #0
-	movs	r1, #5
+	movs	r1, #6
 	b	answer
 
 @ SETTINGS_SET: the same four values (backlight 25..100, sound 0..10, auto shutdown 0..3, startup
-@ option 0..2), in effect at once (backlight register written as the backlight keys do), not saved.
+@ option 0..4, 4 = Last used), optionally a fifth, grid brightness 1..10 (payload 4 or 5 bytes;
+@ design r2 2.5), in effect at once (backlight register written as the backlight keys do, the grid
+@ from the next frame on), not saved (SETTINGS_SAVE or a power-off saves them).
 	.global	cmd_settings_set
 	.thumb_func
 cmd_settings_set:
 	push	{r4, lr}
 	cmp	r6, #4
+	beq	1f
+	cmp	r6, #5
 	bne	9f
-	ldrb	r0, [r5, #0]
+	ldrb	r0, [r5, #4]			@ grid brightness 1..10
+	subs	r0, #1
+	cmp	r0, #9
+	bhi	9f
+1:	ldrb	r0, [r5, #0]
 	cmp	r0, #25
 	blo	9f
 	cmp	r0, #100
@@ -1038,7 +1175,7 @@ cmd_settings_set:
 	cmp	r0, #3
 	bhi	9f
 	ldrb	r0, [r5, #3]
-	cmp	r0, #2
+	cmp	r0, #4				@ startup 0..4 (V1.2.0 menu 0..3 plus Last used)
 	bhi	9f
 	ldr	r4, =SET_BACKLIGHT
 	ldrb	r0, [r5, #0]
@@ -1051,7 +1188,12 @@ cmd_settings_set:
 	strb	r0, [r4, #4]
 	ldrb	r0, [r5, #3]
 	strb	r0, [r4, #3]
-	bl	settings_answer
+	cmp	r6, #5
+	bne	2f
+	ldrb	r0, [r5, #4]
+	ldr	r1, =V2
+	strb	r0, [r1, #V2_GRIDLVL]
+2:	bl	settings_answer
 	pop	{r4, pc}
 9:	movs	r0, #2
 	bl	answer_status
@@ -1076,6 +1218,7 @@ cmd_settings_save:
 1:	b	1b				@ not reached
 9:	movs	r0, #2
 	b	answer_status
+	.ltorg					@ literals of the code above (4 KB ldr reach)
 
 @ settings_saved - the end of save_settings_to_flash (settings_53.s, interrupts off, page written):
 @ restart when the save came from SETTINGS_SAVE (PC9, the power hold, stays high, so the meter stays
@@ -2019,6 +2162,7 @@ events_tick:
 	ldrb	r5, [r0]
 	and	r0, r5, #0x7F
 	ldrb	r1, [r4, #V_LPAGE]
+	bl	meter_track			@ last instrument, meter function restore (keeps r0-r3)
 	cmp	r0, r1
 	beq	3f
 	strb	r0, [r4, #V_LPAGE]
@@ -2041,6 +2185,113 @@ events_tick:
 	movs	r0, #0x92
 	bl	send_event
 9:	pop	{r4, r5, r6, pc}
+
+@ meter_track - usb task, every tick from events_tick before its page compare; r0 = UI page & 0x7F,
+@ r1 = V_LPAGE (the page of the previous tick; 0 after usb_ctl_install). Keeps r0-r3 (N2; events_tick
+@ compares them next) and r4-r11; the flags are not kept. (design r2 2.3, owner decision 4)
+@ - Last instrument: page 1, 2, 3 -> LMODE := page; page 9 (scope menu) -> LMODE := 2.
+@ - Page != 1 -> RST := 0.
+@ - Page 1 entered (r1 != 1: boot, menu, key 17 or any other path) with a saved function (FSAVE
+@   1..13) -> RST := 1, TRIES := 0.
+@ - RST = 1 and every gate open: page byte == 1 (not low battery), DMM_DETECT >> 4 != 0xB, bytes
+@   0x20001024, 0x20000127, 0x20000128, 0x2000012B == 0 and 0x20000F08 not 1 / 0xFF (the key task
+@   drops codes otherwise, keys_26.s fn_08040008) -> RST := 2, RST_MS := 0, RESTORE_CODE posted to
+@   the key queue without waiting; a failed post -> RST := 1. RST is written before the post, so the
+@   key task never sees the code with RST != 2.
+@ - RST = 2: RST_MS + 1 per tick; at 500 the code counts as dropped: TRIES + 1, RST := 0 at 3
+@   tries (give up), else 1.
+	.thumb_func
+	.type	meter_track, %function
+meter_track:
+	push	{r0, r1, r2, r3, r4, r5, r6, lr}
+	sub	sp, #8				@ queue item
+	ldr	r4, =V2
+	sub	r2, r0, #1			@ last instrument
+	cmp	r2, #2
+	it	ls
+	strbls	r0, [r4, #V2_LMODE]
+	cmp	r0, #9
+	itt	eq
+	moveq	r2, #2
+	strbeq	r2, [r4, #V2_LMODE]
+	cmp	r0, #1
+	beq	1f
+	movs	r2, #0				@ not the meter page
+	strb	r2, [r4, #V2_RST]
+	b	9f
+1:	cmp	r1, #1
+	beq	2f				@ not an entry
+	ldrb	r2, [r4, #V2_FSAVE]
+	subs	r2, #1
+	cmp	r2, #12
+	bhi	2f				@ nothing saved
+	movs	r2, #1
+	strb	r2, [r4, #V2_RST]
+	movs	r2, #0
+	strb	r2, [r4, #V2_TRIES]
+2:	ldrb	r2, [r4, #V2_RST]
+	cmp	r2, #1
+	beq	4f
+	cmp	r2, #2
+	bne	9f
+	ldrh	r3, [r4, #V2_RST_MS]		@ posted: wait for the key task
+	adds	r3, #1
+	strh	r3, [r4, #V2_RST_MS]
+	movw	r2, #500
+	cmp	r3, r2
+	blo	9f
+	ldrb	r3, [r4, #V2_TRIES]		@ code dropped
+	adds	r3, #1
+	strb	r3, [r4, #V2_TRIES]
+	cmp	r3, #3
+	ite	hs
+	movhs	r2, #0
+	movlo	r2, #1
+	strb	r2, [r4, #V2_RST]
+	b	9f
+4:	ldr	r0, =UI_PAGE			@ gates
+	ldrb	r0, [r0]
+	cmp	r0, #1
+	bne	9f
+	ldr	r0, =DMM_DETECT
+	ldrb	r0, [r0]
+	lsrs	r0, r0, #4
+	cmp	r0, #0xB
+	beq	9f
+	ldr	r0, =0x20001024			@ auto-correction
+	ldrb	r0, [r0]
+	cmp	r0, #0
+	bne	9f
+	ldr	r0, =0x20000127			@ autoset / auto-correction bytes 0x127, 0x128, 0x12B
+	ldrb	r1, [r0, #0]
+	ldrb	r2, [r0, #1]
+	orrs	r1, r2
+	ldrb	r2, [r0, #4]
+	orrs	r1, r2
+	bne	9f
+	ldr	r0, =0x20000F08			@ screenshot being saved
+	ldrb	r0, [r0]
+	cmp	r0, #1
+	beq	9f
+	cmp	r0, #0xFF
+	beq	9f
+	movs	r2, #2				@ RST before the post
+	strb	r2, [r4, #V2_RST]
+	movs	r2, #0
+	strh	r2, [r4, #V2_RST_MS]
+	ldr	r0, =KEY_QUEUE
+	ldr	r0, [r0]
+	movs	r1, #RESTORE_CODE
+	str	r1, [sp]
+	mov	r1, sp
+	movs	r2, #0
+	bl	queue_send_timeout
+	cmp	r0, #1
+	beq	9f
+	movs	r2, #1				@ queue full: post again next tick
+	strb	r2, [r4, #V2_RST]
+9:	add	sp, #8
+	pop	{r0, r1, r2, r3, r4, r5, r6, pc}
 
 @ send_event - r0 = event cmd, r1 = data byte: one event frame (type 4).
 	.thumb_func

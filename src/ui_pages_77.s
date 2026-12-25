@@ -23,18 +23,24 @@
 @ 72.jpg at (0x79, top-1) and radio 75.jpg (on, x 0xa6) or 78.jpg (off, x 0xa5)
 @ at y top+7. Label colour = halfword at 0x0804c180 + idx*2 (idx 1 normal =
 @ 0xffff, idx 2 highlighted = 0x055f).
-@ Case 0 (Sound and light): 136.jpg at (0x9d,0x54), 137.jpg at (0x7c,0x4f) (or 139.jpg at
-@   (0x7a,0x4d) when edit!=0 and sel==0), then 08020ce8(0x9d,0x54,
-@   int(byte 0x2000105a*15.5),0xf,0x861,colour); 136.jpg at (0x9d,0x9c),
-@   138.jpg at (0x7c,0x95) (or 140.jpg at (0x7b,0x94) when sel==1),
-@   08020ce8(0x9d,0x9c,int((byte 0x20001059-0x19)*3.12),0xf,0x861,colour)
-@   (080455da, 0804550a, 0804577c, 08045450).
-@ Case 1 (Startup on Boot): four rows i=0..3 (fill y 0x3e+0x24*i, 32 rows) with radio on when
+@ Case 0 (Sound and light): 136.jpg at (0x9d,0x44), 137.jpg at (0x7c,0x3f) (or 139.jpg at
+@   (0x7a,0x3d) when edit!=0 and sel==0), then 08020ce8(0x9d,0x44,
+@   int(byte 0x2000105a*15.5),0xf,0x861,colour); 136.jpg at (0x9d,0x7c),
+@   138.jpg at (0x7c,0x75) (or 140.jpg at (0x7b,0x74) when sel==1),
+@   08020ce8(0x9d,0x7c,int((byte 0x20001059-0x19)*3.12),0xf,0x861,colour)
+@   (080455da, 0804550a, 0804577c, 08045450); then draw_grid_row (src/grid.s) draws
+@   row 2, grid brightness, at y 0xb4 and returns for this function. V1.2.0 had the
+@   two rows at y 0x54 / 0x9c (icons 0x4f / 0x4d and 0x95 / 0x94); they move up 0x10 /
+@   0x20, icon offsets kept, to make room for row 2 (design r2 2.6).
+@ Case 1 (Startup on Boot): five rows i=0..4 (fill y 0x3e+0x24*i, 32 rows; row 4 fills
+@   y 0xce..0xed) with radio on when
 @   byte 0x2000105c==i; the radio images 74/77/75/78 (not 72.jpg and not the
 @   label) are at x 0x8e / 0x8d (V1.2.0: 0xa6 / 0xa5 for language byte 1, 0x18
 @   less for the others); label 0800f154(0xa2, i*0x24+0x3d,0x82,0x22, word i of
-@   d_0804c208 (None, Multimeter, Oscilloscope, Signal Generator), font
-@   0x20001114, colour, 1).
+@   startup_texts (None, Multimeter, Oscilloscope, Signal Generator, Last used; text.s),
+@   font 0x20001114, colour, 1). V1.2.0 had four rows; row 4 "Last used" (value 4: boot
+@   opens the instrument used last, startup_mode_get in settings_record.s) is this firmware's
+@   (design r2 2.4).
 @ Case 2 (Auto Shutdown): four rows "OFF" (y 0x3d), "15min" (0x61), "30min" (0x85), "1hour"
 @   (0xa9) with fills at 0x3e, 0x62, 0x86, 0xaa and radio on when byte
 @   0x2000105d==0,1,2,3, highlighted when sel==0..3, labels at
@@ -89,7 +95,7 @@ draw_page_by_selector_nibble:
 	movw	r0, #:lower16:t_080bc58b
 	movt	r0, #:upper16:t_080bc58b
 	movs	r1, #0x9d
-	movs	r2, #0x54
+	movs	r2, #0x44			@ row 0 bar y (V1.2.0 0x54; three rows since design r2 2.6)
 	bl	decode_image_file_with_offset
 	movw	r1, #0xf8
 	movt	r1, #0x2000
@@ -102,7 +108,7 @@ draw_page_by_selector_nibble:
 	movw	r0, #:lower16:t_080bc628
 	movt	r0, #:upper16:t_080bc628
 	movs	r1, #0x7a
-	movs	r2, #0x4d
+	movs	r2, #0x3d			@ bar y - 7 (V1.2.0 0x4d)
 	bl	decode_image_file_with_offset
 	movs	r5, #2
 	b.n	.L0801d5b8
@@ -131,7 +137,7 @@ draw_page_by_selector_nibble:
 	uxtb	r0, r6
 	adds	r2, #0x24
 	add.w	r9, r9, #0x24
-	cmp	r1, #3
+	cmp	r1, #4				@ five rows 0..4 (row 4 "Last used", design r2 2.4)
 	add.w	r8, r8, #0x24
 	movt	r3, #0x2000
 	str	r2, [sp, #0x28]
@@ -337,11 +343,11 @@ draw_page_by_selector_nibble:
 .L0801d224:
 	ldr	r6, [sp, #0x24]
 	and	r1, r6, #0x7f
-	cmp	r1, #3
+	cmp	r1, #4				@ labels of rows 0..4 (design r2 2.4)
 	bhi.w	.L0801d03c
-	movw	r2, #:lower16:d_0804c208	@ English choice texts None .. Signal Generator
+	movw	r2, #:lower16:startup_texts	@ text.s: None .. Signal Generator, Last used
 	sbfx	r1, r6, #0, #7
-	movt	r2, #:upper16:d_0804c208
+	movt	r2, #:upper16:startup_texts
 	ldr.w	r3, [r2, r1, lsl #2]		@ text of choice i
 	uxtb	r2, r6
 	movw	r1, #:lower16:d_0804c180
@@ -538,7 +544,7 @@ draw_page_by_selector_nibble:
 	movw	r0, #:lower16:t_080bc5b8
 	movt	r0, #:upper16:t_080bc5b8
 	movs	r1, #0x7c
-	movs	r2, #0x4f
+	movs	r2, #0x3f			@ bar y - 5 (V1.2.0 0x4f)
 	bl	decode_image_file_with_offset
 	movs	r5, #1
 .L0801d5b8:
@@ -557,14 +563,14 @@ draw_page_by_selector_nibble:
 	movw	r0, #0x861
 	str	r0, [sp, #0]
 	movs	r0, #0x9d
-	movs	r1, #0x54
+	movs	r1, #0x44			@ row 0 bar y (V1.2.0 0x54)
 	movs	r3, #0xf
 	str	r7, [sp, #4]
 	bl	recolor_rect_above_threshold
 	movw	r0, #:lower16:t_080bc58b
 	movt	r0, #:upper16:t_080bc58b
 	movs	r1, #0x9d
-	movs	r2, #0x9c
+	movs	r2, #0x7c			@ row 1 bar y (V1.2.0 0x9c)
 	bl	decode_image_file_with_offset
 	ldrb.w	r0, [r6, #0xf69]
 	cmp	r0, #0
@@ -575,7 +581,7 @@ draw_page_by_selector_nibble:
 	movw	r0, #:lower16:t_080bc412
 	movt	r0, #:upper16:t_080bc412
 	movs	r1, #0x7b
-	movs	r2, #0x94
+	movs	r2, #0x74			@ bar y - 8 (V1.2.0 0x94)
 	bl	decode_image_file_with_offset
 	movs	r5, #2
 	b.n	.L0801d8ac
@@ -857,7 +863,7 @@ draw_page_by_selector_nibble:
 	movw	r0, #:lower16:t_080bc5e5
 	movt	r0, #:upper16:t_080bc5e5
 	movs	r1, #0x7c
-	movs	r2, #0x95
+	movs	r2, #0x75			@ bar y - 7 (V1.2.0 0x95)
 	bl	decode_image_file_with_offset
 	movs	r5, #1
 .L0801d8ac:
@@ -875,12 +881,13 @@ draw_page_by_selector_nibble:
 	movw	r0, #0x861
 	str	r0, [sp, #0]
 	movs	r0, #0x9d
-	movs	r1, #0x9c
+	movs	r1, #0x7c			@ row 1 bar y (V1.2.0 0x9c)
 	movs	r3, #0xf
 	str	r7, [sp, #4]
 	bl	recolor_rect_above_threshold
-	add	sp, #0x2c
-	pop.w	{r4, r5, r6, r7, r8, r9, r10, r11, pc}
+	b.w	draw_grid_row			@ src/grid.s: row 2 (grid brightness), then this frame's
+	.short	0xbf00				@ add sp / pop (same 6 bytes as V1.2.0's add sp, #0x2c and
+						@ pop.w, so nothing below moves); padding, never reached
 .L0801d8ec:
 	movw	r0, #0xf8
 	movt	r0, #0x2000

@@ -1,132 +1,15 @@
-@ capture_io_01.s - screenshot / capture file helpers: name search in "2:/Screenshot file", numbered .bin read-back, capture directory scan.
+@ capture_io_01.s - screenshot / capture file helpers: numbered .bin read-back and write, capture directory scan.
 @ Part of the FNIRSI 2C53T firmware rewrite (hand-written Thumb-2 assembly).
 	.syntax unified
 	.arch armv7e-m
 	.fpu fpv4-sp-d16
 	.thumb
 
-@ ----------------------------------------------------------------------------
-@ screenshot_file_find_name - searches the directory "2:/Screenshot file" for an
-@ entry whose first 9 name bytes match the string at 0x20008360.
-@ Allocates 0x118 and 0x30 bytes with alloc_units_of_32_bytes (0803acfc), opens
-@ the directory with dir_open (08034c40), reads entries with dir_read_entry
-@ (08034f20), copies 10 bytes of the entry name (entry+0x16) with
-@ copy_string_padded (080077a8) into a buffer at sp+1, stores 0 at sp+10 (the
-@ tenth byte, so 9 bytes remain) and compares with compare_strings (08007800)
-@ (copy, 0x20008360).
-@ Returns (r0, byte): 3 on allocation failure, 1 when the directory cannot be
-@ opened, 2 when a read fails or the name is empty (end), 0 when a compare
-@ returns 0. Buffers are freed with free_units_of_32_bytes (0803acbc) and the
-@ directory is closed with object_release (080341c4).
-@ ----------------------------------------------------------------------------
-	.section .text.screenshot_file_find_name,"ax",%progbits
-	.global screenshot_file_find_name
-	.thumb_func
-	.type screenshot_file_find_name, %function
-screenshot_file_find_name:
-	push	{r7, lr}
-	sub	sp, #0x20
-	movw	r0, #:lower16:t_080bc1b4	@ "2:/Screenshot file"
-	movt	r0, #:upper16:t_080bc1b4
-	str	r0, [sp, #0x18]
-	movw	r0, #0x8360	@ name string at 0x20008360
-	movt	r0, #0x2000
-	str	r0, [sp, #0x14]
-	mov.w	r0, #0x118	@ entry buffer size
-	bl	alloc_units_of_32_bytes
-	str	r0, [sp, #0x10]
-	ldr	r0, [sp, #0x10]
-	cbnz	r0, .L08035a38
-	b.n	.L08035a30
-.L08035a30:
-	movs	r0, #0x3	@ allocation failure
-	strb.w	r0, [sp, #0x1f]
-	b.n	.L08035af2
-.L08035a38:
-	movs	r0, #0x30	@ directory object size
-	bl	alloc_units_of_32_bytes
-	str	r0, [sp, #0xc]
-	ldr	r0, [sp, #0xc]
-	cbnz	r0, .L08035a54
-	b.n	.L08035a46
-.L08035a46:
-	ldr	r0, [sp, #0x10]
-	bl	free_units_of_32_bytes
-	movs	r0, #0x3
-	strb.w	r0, [sp, #0x1f]
-	b.n	.L08035af2
-.L08035a54:
-	ldr	r0, [sp, #0xc]
-	ldr	r1, [sp, #0x18]
-	bl	dir_open
-	strb.w	r0, [sp, #0xb]
-	ldrb.w	r0, [sp, #0xb]
-	cbz	r0, .L08035a7c
-	b.n	.L08035a68
-.L08035a68:
-	ldr	r0, [sp, #0x10]
-	bl	free_units_of_32_bytes
-	ldr	r0, [sp, #0xc]
-	bl	free_units_of_32_bytes
-	movs	r0, #0x1	@ directory cannot be opened
-	strb.w	r0, [sp, #0x1f]
-	b.n	.L08035af2
-.L08035a7c:
-	b.n	.L08035a7e
-.L08035a7e:
-	ldr	r0, [sp, #0xc]
-	ldr	r1, [sp, #0x10]
-	bl	dir_read_entry
-	strb.w	r0, [sp, #0xb]
-	ldrb.w	r0, [sp, #0xb]
-	cbnz	r0, .L08035a9a
-	b.n	.L08035a92
-.L08035a92:
-	ldr	r0, [sp, #0x10]
-	ldrb	r0, [r0, #0x16]	@ first name byte
-	cbnz	r0, .L08035a9c
-	b.n	.L08035a9a
-.L08035a9a:
-	b.n	.L08035ad8	@ read failed or name empty
-.L08035a9c:
-	ldr	r0, [sp, #0x10]
-	add.w	r1, r0, #0x16
-	add.w	r0, sp, #0x1
-	movs	r2, #0xa
-	bl	copy_string_padded
-	movs	r1, #0x0
-	strb.w	r1, [sp, #0xa]	@ terminate after 9 bytes
-	ldr	r1, [sp, #0x14]
-	bl	compare_strings
-	cbnz	r0, .L08035ad6
-	b.n	.L08035abc
-.L08035abc:
-	ldr	r0, [sp, #0xc]
-	bl	object_release
-	ldr	r0, [sp, #0x10]
-	bl	free_units_of_32_bytes
-	ldr	r0, [sp, #0xc]
-	bl	free_units_of_32_bytes
-	movs	r0, #0x0	@ match found
-	strb.w	r0, [sp, #0x1f]
-	b.n	.L08035af2
-.L08035ad6:
-	b.n	.L08035a7e
-.L08035ad8:
-	ldr	r0, [sp, #0xc]
-	bl	object_release
-	ldr	r0, [sp, #0x10]
-	bl	free_units_of_32_bytes
-	ldr	r0, [sp, #0xc]
-	bl	free_units_of_32_bytes
-	movs	r0, #0x2	@ end of directory
-	strb.w	r0, [sp, #0x1f]
-	b.n	.L08035af2
-.L08035af2:
-	ldrb.w	r0, [sp, #0x1f]
-	add	sp, #0x20
-	pop	{r7, pc}
-	.short	0x0000	@ padding
+	.include "src/parts/reserved_ram.inc"
+
+@ (V1.2.0's screenshot_file_find_name, 0x08035a08, searched "2:/Screenshot file" for one name per
+@ call; its only caller was scan_capture_files, which now reads that directory once itself (design
+@ r2 2.2), so the function is removed.)
 
 @ ----------------------------------------------------------------------------
 @ read_numbered_bin_file - reads back the 0x25f-byte capture file
@@ -251,157 +134,196 @@ read_numbered_bin_file:
 	.short	0x0000	@ padding
 
 @ ----------------------------------------------------------------------------
-@ scan_capture_files - scans a directory of captures and builds the sorted list
-@ of capture numbers.
-@ Parameter r0 = path argument passed to dir_open (08034c40) (directory open).
-@ Returns the file count (byte) or 0xff.
-@ Allocates 0x30 bytes (directory object) and 0x118 bytes (entry buffer) with
-@ alloc_units_of_32_bytes (0803acfc); returns 0xff if an allocation fails
-@ (frees the first on second failure). Opens with dir_open(dir, r0); when that
-@ returns 0 it loops dir_read_entry (08034f20)(dir, entry) while it returns 0
-@ and the name byte entry+0x16 is nonzero: number = parse_signed_decimal
-@ (0803012c)(entry+0x16) (low byte); formats "%d.bmp" into 0x20008360 with
-@ format_to_buffer_08007370 (08007370) and calls screenshot_file_find_name
-@ (08035a08) (search in "2:/Screenshot file"); if that returns 0 the number is
-@ stored at 0x20000f1d[count] and count is incremented, else it formats
-@ "2:/Screenshot simple file/%d.bin" into 0x20008360 and calls path_delete
-@ (0803512c) (delete the .bin).
-@ Then calls sort_bytes_ascending (0803085c)(count) (sort over 0x20000f1d), sets
-@ byte 0x20000f09 = 1 if count == 0 else byte 0x20000f1c[count] + 1 (largest
-@ number + 1), frees both blocks with free_units_of_32_bytes (0803acbc) and
-@ returns count.
+@ scan_capture_files - scans the screenshot directories and builds the sorted list of screenshot
+@ numbers SHOT_LIST (src/parts/reserved_ram.inc, up to SHOT_MAX = 254 entries) and the number of
+@ the next screenshot, byte 0x20000f09. Parameter r0 = the directory of the .bin files (callers pass
+@ "2:/Screenshot simple file"). Returns r0 = count (0..254). Callers: system_bring_up (main stack),
+@ draw_waveform_display (display task) and the delete of ui_pages_71.s; frame 0x48 bytes.
+@ This firmware (design r2 2.2; V1.2.0 searched the .bmp directory once per .bin file, in
+@ screenshot_file_find_name, and kept at most 48 numbers at 0x20000f1d):
+@ - a directory object (0x30) and an entry record (0x118) from alloc_units_of_32_bytes;
+@ - pass 1, "2:/Screenshot file": for every entry, n = parse_signed_decimal(name) & 0xFF; when
+@   the first 9 name bytes (copy_string_padded 10, byte 9 := 0) equal "%d.bmp" of n
+@   (compare_strings, as V1.2.0 compared them) bit n of a 32-byte stack bitmap is set;
+@ - pass 2, directory r0: for every entry, n as above; bit n set -> SHOT_LIST[count++] = n while
+@   count < 254 (a further one is skipped, not deleted); bit n clear -> "2:/Screenshot simple
+@   file/%d.bin" of n is deleted with path_delete, as V1.2.0 did. A .bin directory that does not
+@   open gives count 0, as in V1.2.0;
+@ - sort_bytes_ascending(count); next = 1 at count 0; 0xFF at count 254 (fn_08011660 refuses to
+@   save); largest + 1 when the largest is below 254; else the lowest number 1..254 not in the
+@   list (critique N1; V1.2.0 wrapped from 255 to 0);
+@ - no memory, "2:/Screenshot file" not opened or a read error in it: count 0 and next 0xFF,
+@   nothing is deleted (owner decision 6; V1.2.0 returned 0xFF as the count on no memory and
+@   deleted every .bin when the .bmp directory could not be read).
+@ M directory entries in pass 1 and N in pass 2 take M + N + 2 dir_read_entry calls. Both
+@ directories are released with object_release, both blocks freed. Keeps r4-r11.
 @ ----------------------------------------------------------------------------
 	.section .text.scan_capture_files,"ax",%progbits
+	.p2align 2
 	.global scan_capture_files
 	.thumb_func
 	.type scan_capture_files, %function
 scan_capture_files:
-	push	{r7, lr}
-	sub	sp, #0x18
-	str	r0, [sp, #0x10]	@ path argument
-	movs	r0, #0x0
-	strb.w	r0, [sp, #0xe]	@ count = 0
-	movs	r0, #0x30	@ directory object
+	push	{r4, r5, r6, r7, r8, lr}
+	sub	sp, #0x30			@ sp+0x00 bitmap (32 bytes), sp+0x20 name copy (10 + 2)
+	mov	r6, r0				@ r6 = directory of the .bin files
+	movs	r7, #0				@ r7 = count
+	movs	r4, #0				@ r4 = directory object
+	movs	r5, #0				@ r5 = entry record
+	movs	r0, #0
+	movs	r1, #0
+1:	str	r0, [sp, r1]			@ bitmap := 0
+	adds	r1, #4
+	cmp	r1, #32
+	blo	1b
+	movs	r0, #0x30			@ directory object
 	bl	alloc_units_of_32_bytes
-	str	r0, [sp, #0x8]
-	ldr	r0, [sp, #0x8]
-	cbnz	r0, .L0803b89a
-	b.n	.L0803b892
-.L0803b892:
-	movs	r0, #0xff	@ allocation failure
-	strb.w	r0, [sp, #0x17]
-	b.n	.L0803b9ae
-.L0803b89a:
-	mov.w	r0, #0x118	@ entry buffer
+	mov	r4, r0
+	cmp	r0, #0
+	beq	.Lscan_fail
+	mov.w	r0, #0x118			@ entry record
 	bl	alloc_units_of_32_bytes
-	str	r0, [sp, #0x4]
-	ldr	r0, [sp, #0x4]
-	cbnz	r0, .L0803b8b8
-	b.n	.L0803b8aa
-.L0803b8aa:
-	ldr	r0, [sp, #0x8]
-	bl	free_units_of_32_bytes
-	movs	r0, #0xff
-	strb.w	r0, [sp, #0x17]
-	b.n	.L0803b9ae
-.L0803b8b8:
-	ldr	r0, [sp, #0x8]
-	ldr	r1, [sp, #0x10]
+	mov	r5, r0
+	cmp	r0, #0
+	beq	.Lscan_fail
+	mov	r0, r4				@ pass 1: the .bmp directory
+	movw	r1, #:lower16:t_080bc1b4	@ "2:/Screenshot file"
+	movt	r1, #:upper16:t_080bc1b4
 	bl	dir_open
-	strb.w	r0, [sp, #0xf]
-	ldrb.w	r0, [sp, #0xf]
-	cmp	r0, #0x0
-	bne.n	.L0803b95e
-	b.n	.L0803b8ce
-.L0803b8ce:
-	b.n	.L0803b8d0
-.L0803b8d0:
-	ldr	r0, [sp, #0x8]
-	ldr	r1, [sp, #0x4]
+	cmp	r0, #0
+	bne	.Lscan_fail
+.Lscan_p1:
+	mov	r0, r4
+	mov	r1, r5
 	bl	dir_read_entry
-	strb.w	r0, [sp, #0xf]
-	ldrb.w	r0, [sp, #0xf]
-	cbnz	r0, .L0803b8ec
-	b.n	.L0803b8e4
-.L0803b8e4:
-	ldr	r0, [sp, #0x4]
-	ldrb	r0, [r0, #0x16]	@ first name byte
-	cbnz	r0, .L0803b8ee
-	b.n	.L0803b8ec
-.L0803b8ec:
-	b.n	.L0803b95c	@ end of directory
-.L0803b8ee:
-	ldr	r0, [sp, #0x4]
-	adds	r0, #0x16
+	cmp	r0, #0
+	bne	.Lscan_fail_open		@ read error: nothing is deleted
+	ldrb	r0, [r5, #0x16]			@ first name byte; empty = end
+	cmp	r0, #0
+	beq	.Lscan_p1_end
+	add.w	r0, r5, #0x16
 	bl	parse_signed_decimal
-	strb.w	r0, [sp, #0x3]	@ number (low byte)
-	ldrb.w	r2, [sp, #0x3]
-	movw	r0, #0x8360
+	uxtb	r8, r0				@ n = number & 0xFF
+	movw	r0, #0x8360			@ "%d.bmp" of n at 0x20008360
 	movt	r0, #0x2000
-	movw	r1, #:lower16:t_080bcae5	@ format string "%d.bmp"
+	movw	r1, #:lower16:t_080bcae5	@ "%d.bmp"
 	movt	r1, #:upper16:t_080bcae5
+	mov	r2, r8
 	bl	format_to_buffer_08007370
-	bl	screenshot_file_find_name
-	cbnz	r0, .L0803b93c
-	b.n	.L0803b91a
-.L0803b91a:
-	ldrb.w	r0, [sp, #0x3]
-	ldrb.w	r1, [sp, #0xe]
-	movw	r2, #0xf8
-	movt	r2, #0x2000
-	add	r1, r2
-	strb.w	r0, [r1, #0xe25]	@ 0x20000f1d[count] = number
-	ldrb.w	r0, [sp, #0xe]
-	adds	r0, #0x1
-	strb.w	r0, [sp, #0xe]	@ count++
-	b.n	.L0803b95a
-.L0803b93c:
-	ldrb.w	r2, [sp, #0x3]
+	add	r0, sp, #0x20			@ the first 9 name bytes, as V1.2.0 compared them
+	add.w	r1, r5, #0x16
+	movs	r2, #10
+	bl	copy_string_padded
+	movs	r1, #0
+	strb.w	r1, [sp, #0x29]
+	add	r0, sp, #0x20
+	movw	r1, #0x8360
+	movt	r1, #0x2000
+	bl	compare_strings
+	cmp	r0, #0
+	bne	.Lscan_p1
+	lsr.w	r0, r8, #3			@ bit n of the bitmap
+	ldrb	r1, [sp, r0]
+	and	r2, r8, #7
+	movs	r3, #1
+	lsl.w	r3, r3, r2
+	orrs	r1, r3
+	strb	r1, [sp, r0]
+	b	.Lscan_p1
+.Lscan_p1_end:
+	mov	r0, r4
+	bl	object_release
+	mov	r0, r4				@ pass 2: the .bin directory
+	mov	r1, r6
+	bl	dir_open
+	cmp	r0, #0
+	bne	.Lscan_sort			@ not opened: no files (as V1.2.0)
+.Lscan_p2:
+	mov	r0, r4
+	mov	r1, r5
+	bl	dir_read_entry
+	cmp	r0, #0
+	bne	.Lscan_p2_end
+	ldrb	r0, [r5, #0x16]
+	cmp	r0, #0
+	beq	.Lscan_p2_end
+	add.w	r0, r5, #0x16
+	bl	parse_signed_decimal
+	uxtb	r8, r0				@ n
+	lsr.w	r0, r8, #3
+	ldrb	r1, [sp, r0]
+	and	r2, r8, #7
+	lsr.w	r1, r1, r2
+	tst	r1, #1
+	beq	.Lscan_delete			@ no "n.bmp": the .bin goes, as in V1.2.0
+	cmp	r7, #SHOT_MAX
+	bhs	.Lscan_p2			@ list full: skipped, not deleted
+	movw	r1, #(SHOT_LIST & 0xffff)
+	movt	r1, #(SHOT_LIST >> 16)
+	strb	r8, [r1, r7]
+	adds	r7, #1
+	b	.Lscan_p2
+.Lscan_delete:
 	movw	r0, #0x8360
 	movt	r0, #0x2000
-	movw	r1, #:lower16:t_080bc859	@ format string "2:/Screenshot simple file/%d.bin"
+	movw	r1, #:lower16:t_080bc859	@ "2:/Screenshot simple file/%d.bin"
 	movt	r1, #:upper16:t_080bc859
+	mov	r2, r8
 	bl	format_to_buffer_08007370
-	bl	path_delete	@ delete the .bin without a .bmp
-	b.n	.L0803b95a
-.L0803b95a:
-	b.n	.L0803b8d0
-.L0803b95c:
-	b.n	.L0803b95e
-.L0803b95e:
-	ldrb.w	r0, [sp, #0xe]
+	bl	path_delete
+	b	.Lscan_p2
+.Lscan_p2_end:
+	mov	r0, r4
+	bl	object_release
+.Lscan_sort:
+	mov	r0, r7
 	bl	sort_bytes_ascending
-	ldrb.w	r0, [sp, #0xe]
-	cbz	r0, .L0803b988
-	b.n	.L0803b96e
-.L0803b96e:
-	ldrb.w	r0, [sp, #0xe]
-	movw	r1, #0xf8
+	movs	r0, #1				@ next number: 1 without files
+	cmp	r7, #0
+	beq	.Lscan_next
+	movs	r0, #0xff			@ 0xFF with a full list (saving refused)
+	cmp	r7, #SHOT_MAX
+	bhs	.Lscan_next
+	movw	r1, #(SHOT_LIST & 0xffff)
+	movt	r1, #(SHOT_LIST >> 16)
+	add	r2, r1, r7
+	ldrb	r0, [r2, #-1]			@ largest number
+	cmp	r0, #SHOT_MAX
+	bhs	.Lscan_lowest
+	adds	r0, #1				@ largest + 1, as V1.2.0
+	b	.Lscan_next
+.Lscan_lowest:					@ largest >= 254: the lowest of 1..254 not in the list (N1)
+	movs	r0, #1
+	movs	r2, #0
+2:	cmp	r2, r7
+	bhs	.Lscan_next
+	ldrb	r12, [r1, r2]
+	adds	r2, #1
+	cmp	r12, r0
+	blo	2b				@ 0 or a repeated number
+	bhi	.Lscan_next			@ r0 is free
+	adds	r0, #1				@ r0 is taken: try the next
+	b	2b
+.Lscan_fail_open:
+	mov	r0, r4
+	bl	object_release
+.Lscan_fail:					@ no memory, no .bmp directory or a read error in it
+	movs	r7, #0				@ count 0, next 0xFF: nothing can be saved, nothing deleted
+	movs	r0, #0xff
+.Lscan_next:
+	movw	r1, #0x0f09			@ byte 0x20000f09: number of the next screenshot
 	movt	r1, #0x2000
-	add	r0, r1
-	ldrb.w	r0, [r0, #0xe24]	@ 0x20000f1c[count] = largest number
-	adds	r0, #0x1
-	strb.w	r0, [r1, #0xe11]	@ byte 0x20000f09 = largest + 1
-	b.n	.L0803b998
-.L0803b988:
-	movw	r0, #0xf8
-	movt	r0, #0x2000
-	movs	r1, #0x1
-	strb.w	r1, [r0, #0xe11]	@ byte 0x20000f09 = 1 (no files)
-	b.n	.L0803b998
-.L0803b998:
-	ldr	r0, [sp, #0x8]
+	strb	r0, [r1]
+	cbz	r5, 3f
+	mov	r0, r5
 	bl	free_units_of_32_bytes
-	ldr	r0, [sp, #0x4]
+3:	cbz	r4, 4f
+	mov	r0, r4
 	bl	free_units_of_32_bytes
-	ldrb.w	r0, [sp, #0xe]
-	strb.w	r0, [sp, #0x17]
-	b.n	.L0803b9ae
-.L0803b9ae:
-	ldrb.w	r0, [sp, #0x17]
-	add	sp, #0x18
-	pop	{r7, pc}
-	.short	0x0000	@ padding
+4:	mov	r0, r7
+	add	sp, #0x30
+	pop	{r4, r5, r6, r7, r8, pc}
+	.p2align 2
 
 @ ----------------------------------------------------------------------------
 @ write_numbered_bin_file - writes the 0x25f-byte capture file

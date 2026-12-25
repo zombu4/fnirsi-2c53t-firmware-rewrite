@@ -5,6 +5,8 @@
 	.fpu fpv4-sp-d16
 	.thumb
 
+	.include "src/parts/reserved_ram.inc"
+
 @ ----------------------------------------------------------------------------
 @ fn_08010e70 - draw one page region: returns at once unless [0x20001060]==1.
 @ Sets the region record at 0x20008350..56 = (x=10, y=0xb8, w=300, h=0x34)
@@ -943,7 +945,10 @@ fn_080114c4:
 @ save_screen_bmp (0803d084). Result 0: calls write_numbered_bin_file
 @ (0803ced4); result 0 sets [0x20000f08]=2 and stores [0x20000f09] into the
 @ byte array at 0x20000f1d at index [0x20000f13], then increments
-@ [0x20000f13]; nonzero sets [0x20000f08]=3, re-formats the path with
+@ [0x20000f13] (this firmware: inserted in ascending order into SHOT_LIST
+@ 0x20033DC0, larger numbers moved up one, because scan_capture_files may
+@ hand out a free number below the largest; and refused like 0xff, [0x20000f08]
+@ = 3, while [0x20000f13] >= 254; design r2 2.2, N1); nonzero sets [0x20000f08]=3, re-formats the path with
 @ [0x20000f09] and calls path_delete (0803512c). A nonzero result of
 @ save_screen_bmp sets [0x20000f08]=3 and calls path_delete (0803512c). Always
 @ ends with [0x20001060]=2. Purpose not determined from the code.
@@ -960,6 +965,9 @@ fn_08011660:
 	ldrb.w r2, [r4, #0xe11]	@ [0x20000f09]
 	cmp r2, #0xff
 	beq.n .L08011698
+	ldrb.w r0, [r4, #0xe1b]	@ [0x20000f13] count
+	cmp r0, #SHOT_MAX
+	bhs.n .L08011698	@ list full (254): refused like next = 0xff
 	movw r0, #0x8360
 	movw r1, #:lower16:t_080bcad2	@ "2:/Screenshot file/%d.bmp"
 	movt r0, #0x2000
@@ -991,11 +999,21 @@ fn_08011660:
 .L080116ca:
 	movs r0, #2
 	strb.w r0, [r4, #0xe10]	@ [0x20000f08] = 2
-	ldrb.w r0, [r4, #0xe1b]	@ [0x20000f13]
-	ldrb.w r1, [r4, #0xe11]	@ [0x20000f09]
-	adds r2, r4, r0
+	ldrb.w r0, [r4, #0xe1b]	@ [0x20000f13] = count
+	ldrb.w r1, [r4, #0xe11]	@ [0x20000f09] = the number just saved
+	movw r2, #(SHOT_LIST & 0xffff)
+	movt r2, #(SHOT_LIST >> 16)	@ r2 = SHOT_LIST
+	mov r3, r0	@ i = count: sorted insert (N1), larger numbers move up one
+1:	cbz r3, 2f
+	sub.w r12, r3, #1
+	ldrb.w r12, [r2, r12]	@ list[i - 1]
+	cmp r12, r1
+	bls.n 2f
+	strb.w r12, [r2, r3]	@ list[i] = list[i - 1]
+	subs r3, #1
+	b.n 1b
+2:	strb r1, [r2, r3]	@ list[i] = number
 	adds r0, #1
-	strb.w r1, [r2, #0xe25]	@ byte array 0x20000f1d, index [0x20000f13]
 	strb.w r0, [r4, #0xe1b]	@ [0x20000f13] += 1
 .L080116e4:
 	movs r0, #2
@@ -1718,7 +1736,8 @@ fn_08011c10:
 @ ----------------------------------------------------------------------------
 @ fn_08011d08 - show the selected screenshot and draw its number.
 @ No parameters, no return value. Formats "2:/Screenshot file/%d.bmp" with the
-@ byte at 0x20000f1d + [0x20000f15] into 0x20008360
+@ byte at 0x20000f1d + [0x20000f15] (this firmware: SHOT_LIST 0x20033DC0 + [0x20000f15],
+@ design r2 2.2) into 0x20008360
 @ (format_to_buffer_080073b4) and calls show_bmp_file_fullscreen (08031534)
 @ (its purpose is not determined from the code). Sets the region record
 @ 0x20008350..56 = (x=0x11e, y=0x14, w=0x18, h=0x14), allocates w*h*2 = 0x3c0
@@ -1745,8 +1764,9 @@ fn_08011d08:
 	movt r6, #0x2000	@ r6 = 0x200000f8
 	ldrb.w r0, [r6, #0xe1d]	@ [0x20000f15]
 	movw r4, #0x8360
-	add r0, r6
-	ldrb.w r2, [r0, #0xe25]	@ byte at 0x20000f1d + [0x20000f15]
+	movw r2, #(SHOT_LIST & 0xffff)
+	movt r2, #(SHOT_LIST >> 16)
+	ldrb r2, [r2, r0]	@ SHOT_LIST[[0x20000f15]] (V1.2.0: byte at 0x20000f1d + [0x20000f15])
 	movt r4, #0x2000	@ r4 = text buffer 0x20008360
 	movw r1, #:lower16:t_080bcad2	@ "2:/Screenshot file/%d.bmp"
 	movt r1, #:upper16:t_080bcad2
@@ -1774,8 +1794,9 @@ fn_08011d08:
 	bl fn_080097e8
 	ldrb.w r0, [r6, #0xe1d]	@ [0x20000f15]
 	movw r1, #:lower16:t_080bc040	@ "%d"
-	add r0, r6
-	ldrb.w r2, [r0, #0xe25]	@ byte at 0x20000f1d + [0x20000f15]
+	movw r2, #(SHOT_LIST & 0xffff)
+	movt r2, #(SHOT_LIST >> 16)
+	ldrb r2, [r2, r0]	@ SHOT_LIST[[0x20000f15]] (V1.2.0: byte at 0x20000f1d + [0x20000f15])
 	movt r1, #:upper16:t_080bc040
 	mov r0, r4
 	bl format_to_buffer_080073b4

@@ -41,8 +41,21 @@ All user-interface pictures: [docs/screenshots/ui_pictures.png](docs/screenshots
 
 ### Application
 
-- Runs on the meter as assembly firmware (About shows **V1.4.18**). It started as a byte-identical
+- Runs on the meter as assembly firmware (About shows **V1.4.19**). It started as a byte-identical
   port of the vendor application V1.2.0 and is now developed on its own.
+- **Remembers where you were** (V1.4.19): Settings -> Startup on Boot has a "Last used" choice that
+  opens the instrument (multimeter, oscilloscope or signal generator) used last before power-off; the
+  multimeter returns to its last function every time it is entered. Kept in 16 spare bytes of the
+  settings page; the calibration values are kept unchanged (the page is rewritten as a whole at
+  power-off when something changed, as before; an emulator test compares every byte of the page).
+- **Grid brightness** (V1.4.19): Settings -> Sound and light, 10 steps (5 = the original grid).
+- **Screenshots**: up to 254 (the vendor list overwrote the signal generator settings from the 52nd
+  file; compare items 2 and 3 of FNIRSI's V1.3.0 changelog, quoted in issue #4); the list is built
+  without searching the folder once per file; a free number is reused when the highest is taken.
+- **Charging while off**: the screen goes dark after 30 s without a key; any key wakes it, the power
+  key still starts the meter.
+- **Offset reset while running** at the slow timebases restarts the trace as an offset step does
+  (V1.2.0 kept samples taken at the old offset; compare item 4 of FNIRSI's V1.3.0 changelog, quoted in issue #4).
 - **USB control channel** (`src/usb_ctl.s`, `src/usb_remote.s`): a serial port next to the drive,
   no menu setting needed: every function of the meter (multimeter, oscilloscope, generator,
   settings), screenshots, files, events and firmware updates without touching the meter.

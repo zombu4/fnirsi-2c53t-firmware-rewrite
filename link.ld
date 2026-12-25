@@ -308,7 +308,6 @@ SECTIONS
     KEEP(*(.text.file_write))                                  /* 0x08035530 */
     KEEP(*(.text.filesystem_startup_setup))                    /* 0x080357bc */
     KEEP(*(.text.character_code_to_byte))                      /* 0x08035908 */
-    KEEP(*(.text.screenshot_file_find_name))                   /* 0x08035a08 */
     KEEP(*(.text.flash_program_halfword))                      /* 0x08035afc */
     KEEP(*(.text.serial_device_command_20_with_address))       /* 0x08035e9c */
     KEEP(*(.text.serial_device_command_90_clock_two_bytes))    /* 0x08035ee8 */
@@ -358,7 +357,6 @@ SECTIONS
     KEEP(*(.text.fn_0803b078))                                 /* 0x0803b078 */
     KEEP(*(.text.fn_0803b2f8))                                 /* 0x0803b2f8 */
     KEEP(*(.text.image_rect_callback))                         /* 0x0803b828 */
-    KEEP(*(.text.scan_capture_files))                          /* 0x0803b878 */
     KEEP(*(.text.task_delay_current))                          /* 0x0803b9b8 */
     KEEP(*(.text.task_register_ready))                         /* 0x0803bab0 */
     KEEP(*(.text.timer_service_init))                          /* 0x0803bbc0 */
@@ -551,6 +549,11 @@ SECTIONS
     KEEP(*(.text.boot_install))
     KEEP(*(.text.usb_ctl))                                         /* USB control channel */
     KEEP(*(.text.menu_anim))                                       /* main-menu icon animation */
+    KEEP(*(.text.scan_capture_files))                              /* screenshot scan, src/capture_io_01.s (V1.2.0 0x0803b878, rewritten: design r2 2.2) */
+    KEEP(*(.text.screenshots))                                     /* screenshot marks SHOT_SEL, src/screenshots.s */
+    KEEP(*(.text.settings_record))                                 /* settings record 0x130..0x13F, src/settings_record.s */
+    KEEP(*(.text.grid))                                            /* grid brightness, src/grid.s */
+    KEEP(*(.text.charge_screen))                                   /* charging screen-off, src/charge_screen.s */
     KEEP(*(.rodata.boot_install))                                  /* starter and slot images */
     app_image_end = .;
   } > FLASH

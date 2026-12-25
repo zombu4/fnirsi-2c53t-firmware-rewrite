@@ -5,6 +5,8 @@
 	.fpu fpv4-sp-d16
 	.thumb
 
+	.include "src/parts/reserved_ram.inc"
+
 @ ----------------------------------------------------------------------------
 @ draw_image_two_texts_and_s_value - no parameters, no return value.
 @ Calls decode_image_file_with_offset("3:/System file/145.jpg", 0x46, 0x43).
@@ -1025,6 +1027,9 @@ draw_bottom_strip:
 @ font 0x20001144, same colour, 1); when byte 0x20000f12 != 0 an image at
 @ (x0|1, y0+0x1e): "3:/System file/153.jpg" when bit k of byte
 @ 0x20000f0a[page] is 0, "154.jpg" when it is 1.
+@ This firmware: the file ids come from SHOT_LIST 0x20033DC0 and the marks from SHOT_SEL
+@ 0x20033EC0 (src/parts/reserved_ram.inc) instead of 0x20000f1d / 0x20000f0a, so up to 254
+@ screenshots (43 pages) are shown (design r2 2.2); each changed site grew by a multiple of 4 bytes.
 @ Purpose: draws a page of up to six cells, each with a trace preview (x/3)
 @ taken from the 0x25f-byte record, a four-line frame, the text "%d.bmp" of the
 @ file id and optionally one of two images; the frame and text of the cell whose
@@ -1061,8 +1066,9 @@ draw_thumbnail_grid:
 	add	r0, r8
 	cmp	r0, r1
 	bcs.w	.L0801f166
-	add	r0, r6
-	ldrb.w	r0, [r0, #0xe25]
+	movw	r1, #(SHOT_LIST & 0xffff)
+	movt	r1, #(SHOT_LIST >> 16)
+	ldrb	r0, [r1, r0]			@ SHOT_LIST[base + k] (V1.2.0: 0x20000f1d[base + k])
 	bl	read_numbered_bin_file
 	ldr.w	r0, [r6, #0xe20]
 	str.w	r8, [sp, #0x18]
@@ -1319,8 +1325,9 @@ draw_thumbnail_grid:
 	lsrs	r0, r1, #2
 	add.w	r0, r0, r0, lsl #1
 	add.w	r0, r8, r0, lsl #1
-	add	r0, r6
-	ldrb.w	r2, [r0, #0xe25]
+	movw	r2, #(SHOT_LIST & 0xffff)
+	movt	r2, #(SHOT_LIST >> 16)
+	ldrb	r2, [r2, r0]			@ SHOT_LIST[base + k] (V1.2.0: 0x20000f1d[base + k])
 	movt	r4, #0x2000
 	movw	r1, #:lower16:t_080bcae5
 	mov	r0, r4
@@ -1344,8 +1351,10 @@ draw_thumbnail_grid:
 	ldrb.w	r0, [r6, #0xe1d]
 	add.w	r2, r9, #0x1e
 	umull	r0, r1, r0, r11
-	add.w	r0, r6, r1, lsr #2
-	ldrb.w	r0, [r0, #0xe12]
+	movw	r0, #(SHOT_SEL & 0xffff)
+	movt	r0, #(SHOT_SEL >> 16)
+	add.w	r0, r0, r1, lsr #2
+	ldrb.w	r0, [r0, #0]			@ SHOT_SEL[cursor / 6] (V1.2.0: 0x20000f0a[cursor / 6])
 	ldr	r1, [sp, #0x28]
 	lsr.w	r0, r0, r8
 	orr.w	r1, r1, #1

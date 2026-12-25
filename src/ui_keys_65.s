@@ -5,6 +5,8 @@
 	.fpu fpv4-sp-d16
 	.thumb
 
+	.include "src/parts/reserved_ram.inc"
+
 @ ----------------------------------------------------------------------------
 @ fn_0800b7cc - no parameters; acts on the state byte [0x20001060] (the mirror of
 @ 0800b1f8). Dispatch through a tbh table, states above 9 return.
@@ -30,7 +32,9 @@
 @ state 4: when [0x20001061] == 1 and [0x20001062] & 0xf == 0 (system settings item
 @   Sound and light; 1 in V1.2.0, which had the language item 0) raises byte [0x2000105a]
 @   by 1 when it is at most 9 ([0x20001063] == 0) or otherwise byte [0x20001059] by 5
-@   when it is at most 99 (written to 0x40015034), sends 0x21.
+@   when it is at most 99 (written to 0x40015034), sends 0x21. This firmware:
+@   [0x20001063] == 2 (grid brightness row) raises the grid level instead, up to 10
+@   (sl_inc_row at the end of this function).
 @ state 5: raises [0x20000f15] below [0x20000f13]-1, sends 0x27, 0x28.
 @ state 6: same with code 0x29.
 @ state 9: raises [0x20001063] by 0x40 or 4, sends 0x14.
@@ -246,8 +250,9 @@ fn_0800b7cc:
 	ldrb.w	r0, [r5, #0xf6b]
 	cmp	r0, #0x0
 	beq.n	.L0800badc
-	ldrb.w	r0, [r5, #0xf61]
-	cmp	r0, #0x63
+	b.w	sl_inc_row		@ row 1 backlight or row 2 grid (end of this function; same
+	.short	0xbf00			@ 6 bytes as the vendor's ldrb.w / cmp, nothing here moves); padding
+.Lsl_inc_back:
 	bhi.w	.L0800bb7c
 	movw	r1, #0x5034
 	adds	r0, #0x5
@@ -554,4 +559,31 @@ fn_0800b7cc:
 	.short 0xbf00	@ padding (never reached; aligns the literal below)
 .L0800bd5c:
 	.word 0x43480000	@ 200.0f
+
+@ sl_inc_row - state 4, item Sound and light, key 14 on row 1 or 2 (this firmware; design r2 2.6,
+@ appended after the function so nothing in it moves). Reached by b.w from fn_0800b7cc with r0 = the
+@ row [0x20001063] (non-zero), r5 = 0x200000f8 and the function's frame (sub sp 0x14, r4-r7 / lr
+@ pushed). Row 1 (backlight): does the vendor's two instructions (r0 = [0x20001059], cmp r0, 0x63)
+@ and returns to .Lsl_inc_back, whose bhi.w and the rest of the vendor's row-1 path follow. Row 2 (grid
+@ brightness): level = GRIDLVL (V2 + V2_GRIDLVL, src/parts/reserved_ram.inc; 0 counts as 5); at
+@ level 10 returns like the vendor's other rows at their limit (.L0800bb7c: no redraw); else stores
+@ level + 1 and continues at .L0800baea (display code 0x21: the page is redrawn). Clobbers r0, r1.
+	.thumb_func
+sl_inc_row:
+	cmp	r0, #2
+	beq.n	1f
+	ldrb.w	r0, [r5, #0xf61]
+	cmp	r0, #0x63
+	b.w	.Lsl_inc_back
+1:	movw	r1, #((V2 + V2_GRIDLVL) & 0xffff)
+	movt	r1, #((V2 + V2_GRIDLVL) >> 16)
+	ldrb	r0, [r1]
+	cmp	r0, #0
+	it	eq
+	moveq	r0, #5
+	cmp	r0, #10
+	bhs.w	.L0800bb7c
+	adds	r0, #1
+	strb	r0, [r1]
+	b.w	.L0800baea
 	.size fn_0800b7cc, . - fn_0800b7cc

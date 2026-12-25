@@ -5,6 +5,8 @@
 	.fpu fpv4-sp-d16
 	.thumb
 
+	.include "src/parts/reserved_ram.inc"
+
 @ ----------------------------------------------------------------------------
 @ fn_08011dfc - No parameters, no return value.
 @ Sets the region record [0x20008350..56] = (0x3d, 0x32, 0xc6, 0x76) (x, y, w, h
@@ -94,7 +96,10 @@ fn_08011dfc:
 @ "2:/Screenshot simple file/%d.bin" with the byte at 0x20000f1d + 6*j + k into
 @ 0x20008360 (080073b4) and calls 0803512c after each of the two names; otherwise
 @ it does the same two names and calls for the single byte at
-@ 0x20000f1d + [0x20000f15].
+@ 0x20000f1d + [0x20000f15]. This firmware (design r2 2.2): the 43 mark bytes SHOT_SEL
+@ 0x20033EC0 and the list SHOT_LIST 0x20033DC0 (src/parts/reserved_ram.inc) instead of
+@ 0x20000f0a and 0x20000f1d; no count test is needed, marks are only set below the count
+@ (sel_fill, the set-bit handler in ui_keys_67.s).
 @ Finally byte [0x20000f13] = 0803b878("2:/Screenshot simple file"),
 @ [0x20000f12] = 0, halfword [0x20000f14] = 0, [0x20001060] = 5.
 @ The allocation-failure case skips only the drawing part. Purpose of 0803512c and
@@ -225,8 +230,9 @@ fn_08011e84:
 	movw r4, #0x8360
 	movw r9, #:lower16:t_080bcad2
 	movw r10, #:lower16:t_080bc859
-	addw r7, r8, #0xe2a
-	mvn r5, #0x7
+	movw r7, #((SHOT_LIST + 5) & 0xffff)
+	movt r7, #((SHOT_LIST + 5) >> 16)	@ r7 = SHOT_LIST + 6 * j + 5 (V1.2.0 0x20000f22)
+	mvn r5, #(SHOT_PAGES - 1)	@ r5 = j - 43, j = 0..42 (V1.2.0: -8, 8 mark bytes)
 	movt r4, #0x2000
 	movt r9, #:upper16:t_080bcad2
 	movt r10, #:upper16:t_080bc859
@@ -237,12 +243,14 @@ fn_08011e84:
 	add.w r7, r7, #6
 	bcs.w .L08012134
 .L08011fe6:
-	add.w r1, r8, r5
-	ldrb.w r0, [r1, #0xe1a]
+	movw r1, #((SHOT_SEL + SHOT_PAGES) & 0xffff)
+	movt r1, #((SHOT_SEL + SHOT_PAGES) >> 16)
+	add.w r1, r1, r5	@ r1 = SHOT_SEL + j (V1.2.0: 0x20000f0a + j)
+	ldrb.w r0, [r1, #0x0]	@ mark byte of page j
 	cmp r0, #0x0
 	beq.n .L08011fdc
 	lsls r2, r0, #0x1f
-	addw r6, r1, #0xe2a
+	addw r6, r1, #0x10	@ r6 - 0x10 = the mark byte, read again below
 	bne.n .L08012010
 .L08011ffa:
 	lsls r1, r0, #0x1e
@@ -344,7 +352,8 @@ fn_08011e84:
 	b.n .L08011fdc
 .L080120f8:
 	ldrb.w r0, [r8, #0xe1d]
-	addw r5, r8, #0xe25
+	movw r5, #(SHOT_LIST & 0xffff)
+	movt r5, #(SHOT_LIST >> 16)	@ r5 = SHOT_LIST (V1.2.0: 0x20000f1d)
 	movw r4, #0x8360
 	ldrb r2, [r5, r0]
 	movt r4, #0x2000

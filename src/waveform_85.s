@@ -10,6 +10,9 @@
 @ persistence traces, cursors, measurement text, pop-ups) into the frame buffer.
 @ No parameters (r0/r1 are not read; the C param_2 is a VFP artefact), no return
 @ value; ends with byte 0x20001068 += 1.
+@ Grid colour: V1.2.0 0x3a29 at every grid site; this firmware takes it from grid_col_r1 /
+@ grid_col_r4 (src/grid.s: the level set on the Sound and light page, 0x3a29 at level 5),
+@ a 4-byte bl in place of each 4-byte movw, so no layout changes (design r2 2.6).
 @ Grid: if byte 0x2000012c==0 draw_line(0801fda0, colour 0x3a29) frame
 @ (9,0x14)-(0x135,0x14), (9,0xdc)-(0x135,0xdc), (9,0x14)-(9,0xdc),
 @ (0x135,0x14)-(0x135,0xdc), centre lines y=0x78 and x=0x9f; then dotted pixels
@@ -145,7 +148,7 @@ draw_waveform_display:
 	movw r5, #0x8350
 	cmp r0, #0
 	movt r5, #0x2000
-	movw r4, #0x3a29
+	bl grid_col_r4	@ grid colour of the set level (src/grid.s; vendor movw r4, #0x3a29)
 	beq.w .L08018484
 	movs r0, #0x3b
 	movs r1, #0x14
@@ -312,7 +315,7 @@ draw_waveform_display:
 .L08016756:
 	movs r2, #0
 	movs r0, #0x3d
-	movw r1, #0x3a29
+	bl grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n .L08016776
 .L08016760:
 	adds r2, #1
@@ -453,7 +456,7 @@ draw_waveform_display:
 .L080168bc:
 	movs r2, #0
 	movs r0, #0x3d
-	movw r1, #0x3a29
+	bl grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n .L080168de
 	.byte 0x00, 0xbf	@ padding
 .L080168c8:
@@ -595,7 +598,7 @@ draw_waveform_display:
 .L08016a24:
 	movs r2, #0
 	movs r0, #0x3d
-	movw r1, #0x3a29
+	bl grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n .L08016a46
 	.byte 0x00, 0xbf	@ padding
 .L08016a30:
@@ -737,7 +740,7 @@ draw_waveform_display:
 .L08016b8c:
 	movs r2, #0
 	movs r0, #0x3d
-	movw r1, #0x3a29
+	bl grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n .L08016bae
 	.byte 0x00, 0xbf	@ padding
 .L08016b98:
@@ -879,7 +882,7 @@ draw_waveform_display:
 .L08016cf4:
 	movs r2, #0
 	movs r0, #0x3d
-	movw r1, #0x3a29
+	bl grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n .L08016d16
 	.byte 0x00, 0xbf	@ padding
 .L08016d00:
@@ -1021,7 +1024,7 @@ draw_waveform_display:
 .L08016e5c:
 	movs r2, #0
 	movs r0, #0x3d
-	movw r1, #0x3a29
+	bl grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n .L08016e7e
 	.byte 0x00, 0xbf	@ padding
 .L08016e68:
@@ -1163,7 +1166,7 @@ draw_waveform_display:
 .L08016fc4:
 	movs r2, #0
 	movs r0, #0x16
-	movw r1, #0x3a29
+	bl grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n .L08016fe4
 	.byte 0x00, 0xbf	@ padding
 .L08016fd0:
@@ -1304,7 +1307,7 @@ draw_waveform_display:
 .L08017124:
 	movs r2, #0
 	movs r0, #0x16
-	movw r1, #0x3a29
+	bl grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n .L08017144
 	.byte 0x00, 0xbf	@ padding
 .L08017130:
@@ -1445,7 +1448,7 @@ draw_waveform_display:
 .L08017284:
 	movs r2, #0
 	movs r0, #0x16
-	movw r1, #0x3a29
+	bl grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n .L080172a4
 	.byte 0x00, 0xbf	@ padding
 .L08017290:
@@ -1586,7 +1589,7 @@ draw_waveform_display:
 .L080173e4:
 	movs r2, #0
 	movs r0, #0x16
-	movw r1, #0x3a29
+	bl grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n .L08017404
 	.byte 0x00, 0xbf	@ padding
 .L080173f0:
@@ -1727,7 +1730,7 @@ draw_waveform_display:
 .L08017544:
 	movs r2, #0
 	movs r0, #0x16
-	movw r1, #0x3a29
+	bl grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n .L08017564
 	.byte 0x00, 0xbf	@ padding
 .L08017550:

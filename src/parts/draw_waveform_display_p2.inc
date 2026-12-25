@@ -106,7 +106,7 @@
 .L080176a4:
 	movs	r2, #0
 	movs	r0, #0x16
-	movw	r1, #0x3a29
+	bl	grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n	.L080176c4
 	.byte	0x00, 0xbf	@ padding
 .L080176b0:
@@ -247,7 +247,7 @@
 .L08017804:
 	movs	r2, #0
 	movs	r0, #0x16
-	movw	r1, #0x3a29
+	bl	grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n	.L08017824
 	.byte	0x00, 0xbf	@ padding
 .L08017810:
@@ -388,7 +388,7 @@
 .L08017964:
 	movs	r2, #0
 	movs	r0, #0x16
-	movw	r1, #0x3a29
+	bl	grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n	.L08017984
 	.byte	0x00, 0xbf	@ padding
 .L08017970:
@@ -529,7 +529,7 @@
 .L08017ac4:
 	movs	r2, #0
 	movs	r0, #0x16
-	movw	r1, #0x3a29
+	bl	grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n	.L08017ae4
 	.byte	0x00, 0xbf	@ padding
 .L08017ad0:
@@ -670,7 +670,7 @@
 .L08017c24:
 	movs	r2, #0
 	movs	r0, #0x16
-	movw	r1, #0x3a29
+	bl	grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n	.L08017c44
 	.byte	0x00, 0xbf	@ padding
 .L08017c30:
@@ -811,7 +811,7 @@
 .L08017d84:
 	movs	r2, #0
 	movs	r0, #0x16
-	movw	r1, #0x3a29
+	bl	grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n	.L08017da4
 	.byte	0x00, 0xbf	@ padding
 .L08017d90:
@@ -952,7 +952,7 @@
 .L08017ee4:
 	movs	r2, #0
 	movs	r0, #0x3d
-	movw	r1, #0x3a29
+	bl	grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n	.L08017f06
 	.byte	0x00, 0xbf	@ padding
 .L08017ef0:
@@ -1094,7 +1094,7 @@
 .L0801804c:
 	movs	r2, #0
 	movs	r0, #0x3d
-	movw	r1, #0x3a29
+	bl	grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n	.L0801806e
 	.byte	0x00, 0xbf	@ padding
 .L08018058:
@@ -1236,7 +1236,7 @@
 .L080181b4:
 	movs	r2, #0
 	movs	r0, #0x3d
-	movw	r1, #0x3a29
+	bl	grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n	.L080181d6
 	.byte	0x00, 0xbf	@ padding
 .L080181c0:
@@ -1378,7 +1378,7 @@
 .L0801831c:
 	movs	r2, #0
 	movs	r0, #0x3d
-	movw	r1, #0x3a29
+	bl	grid_col_r1	@ grid colour of the set level (src/grid.s; vendor movw r1, #0x3a29)
 	b.n	.L0801833e
 	.byte	0x00, 0xbf	@ padding
 .L08018328:

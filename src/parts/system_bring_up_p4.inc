@@ -559,7 +559,8 @@
 	ldr	r0, [r5]
 	bic	r0, r0, #1
 	str	r0, [r5]
-	ldrb.w	r0, [r10, #0xf64]
+	bl	startup_mode_get	@ settings_record.s: V1.2.0 ldrb.w r0, [r10, #0xf64] (startup choice);
+				@ also loads the settings record, maps choice 4 "Last used" to the last instrument
 	cbz	r0, .L0802df80
 	strb.w	r0, [r10, #0xf68]
 	cmp	r0, #1

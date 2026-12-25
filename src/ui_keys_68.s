@@ -294,7 +294,8 @@ fn_0800df58:
 	movs r1, #0
 	movt r1, #0x12d
 	str.w r1, [r6, #0xdb4]
-	cbnz r0, .L0800e2a0
+	cmp r0, #0			@ V1.2.0: cbnz r0 (120 bytes); cmp / bne.n is 2 bytes longer, the
+	bne.n .L0800e2a0		@ padding before .L0800e2f0 is dropped for it (literal stays aligned)
 	ldr.w r0, [r6, #0xdfc]
 	strb.w r4, [r6, #0x2e]
 	movw r4, #0x1070
@@ -377,7 +378,8 @@ fn_0800df58:
 	strb.w r3, [r10, #0x0]
 	pop.w {r4, r5, r6, r7, r8, r9, r10, lr}
 	b.w queue_send_timeout
-	.byte 0x00, 0xbf	@ padding (never reached; aligns the literal below)
+	@ (V1.2.0 had a 2-byte padding here; the cmp / bne.n above took its place, the literal
+	@ below stays 4-aligned)
 .L0800e2f0:
 	.word 0x43480000	@ 200.0f
 
@@ -385,7 +387,7 @@ fn_0800df58:
 @ fn_0800e2f4 - No parameters, no return value; sets the state byte
 @ [0x20001060] to 1.
 @ Per old state: 2 clears halfword [0x20002d50]; 5 or 6 clear halfword
-@ [0x20000f14], [0x20000f0a] word, [0x20000f0e] halfword and byte
+@ [0x20000f14], [0x20000f0a] word, [0x20000f0e] halfword (this firmware: sel_clear) and byte
 @ [0x20000f12]; 7 sets bit1 of 0x40005c40 and 0x40005c60 and then (like
 @ 0,3,4,8 and others) continues; 9 clears [0x2000044d]; old state 1 returns
 @ without change.
@@ -424,8 +426,7 @@ fn_0800e2f4:
 .L0800e314:
 	movs r0, #0
 	strh.w r0, [r4, #0xe1c]
-	str.w r0, [r4, #0xe12]
-	str.w r0, [r4, #0xe16]
+	bl sel_clear	@ screenshots.s: all marks 0 (V1.2.0: two str.w to 0x20000f0a..11)
 	strb.w r0, [r4, #0xe1a]
 	b.n .L0800e360
 .L0800e328:
@@ -501,7 +502,7 @@ fn_0800e2f4:
 @ [0x2000102e]=1, [0x20001040..48]=0x7fc00000, halfword [0x20001034]=0,
 @ halfword [0x20001025]=0, [0x20001028]=0.
 @ Old state 5 or 6: clears [0x20000f14] halfword, [0x20000f0a] word,
-@ [0x20000f0e] halfword, [0x20000f12].
+@ [0x20000f0e] halfword (this firmware: sel_clear), [0x20000f12].
 @ Old state 7: sets bit1 of 0x40005c40 and 0x40005c60.
 @ Old state 9: clears [0x2000044d] and skips the same-state test.
 @ Old state 2 returns without change.
@@ -539,8 +540,7 @@ fn_0800e3e4:
 .L0800e406:
 	movs r0, #0
 	strh.w r0, [r4, #0xe1c]
-	str.w r0, [r4, #0xe12]
-	str.w r0, [r4, #0xe16]
+	bl sel_clear	@ screenshots.s: all marks 0 (V1.2.0: two str.w to 0x20000f0a..11)
 	strb.w r0, [r4, #0xe1a]
 	b.n .L0800e4b4
 .L0800e41a:
@@ -628,7 +628,7 @@ fn_0800e3e4:
 @ [0x2000102e]=1, [0x20001040..48]=0x7fc00000, [0x20001034] halfword=0,
 @ [0x20001025] halfword=0, [0x20001028]=0).
 @ Old state 2: clears halfword [0x20002d50] and skips the same-state test.
-@ Old state 5 or 6: clears [0x20000f14],[0x20000f0a],[0x20000f0e],
+@ Old state 5 or 6: clears [0x20000f14],[0x20000f0a],[0x20000f0e] (this firmware: sel_clear),
 @ [0x20000f12].
 @ Old state 7: sets bit1 of 0x40005c40 and 0x40005c60.
 @ Old state 9: clears [0x2000044d] and skips the same-state test.
@@ -667,8 +667,7 @@ fn_0800e4f4:
 .L0800e516:
 	movs r0, #0
 	strh.w r0, [r4, #0xe1c]
-	str.w r0, [r4, #0xe12]
-	str.w r0, [r4, #0xe16]
+	bl sel_clear	@ screenshots.s: all marks 0 (V1.2.0: two str.w to 0x20000f0a..11)
 	strb.w r0, [r4, #0xe1a]
 	b.n .L0800e5d2
 .L0800e52a:

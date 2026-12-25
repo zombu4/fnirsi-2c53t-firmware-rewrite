@@ -5,6 +5,8 @@
 	.fpu fpv4-sp-d16
 	.thumb
 
+	.include "src/parts/reserved_ram.inc"
+
 @ ----------------------------------------------------------------------------
 @ fn_0800bd60 - No parameters; function on the state byte [0x20001060].
 @ Layout used by the callers: [0x20001060]=state, [0x20001061]=sub,
@@ -40,7 +42,8 @@
 @   [0x20001063]+1; the other items were numbered one higher.)
 @ state 5: [0x20000f14]==2 clears it and sends 0x26,0x28; ==1 sends 0,0x2b,
 @   sets state 5, calls 08012908 and stores state 0xb; ==0 toggles bit
-@   ([0x20000f15]%6) in the byte table 0x20000f0a.. (or enters state 6 when
+@   ([0x20000f15]%6) in the byte table 0x20000f0a.. (this firmware: SHOT_SEL
+@   0x20033EC0 + [0x20000f15]/6, design r2 2.2) (or enters state 6 when
 @   [0x20000f12]==0 and [0x20000f13]!=0) and sends 0x28.
 @ state 6: [0x20000f14]==2 clears it and sets state 5; ==1 sends 0x2b, runs
 @   08012908 with state 5 then stores state 0xc.
@@ -374,15 +377,17 @@ fn_0800bd60:
 	movt r2, #0xaaaa
 	umull r0, r2, r0, r2
 	lsrs r3, r2, #2
-	add.w r7, r5, r2, lsr #2
+	movw r7, #(SHOT_SEL & 0xffff)
+	movt r7, #(SHOT_SEL >> 16)
+	add.w r7, r7, r2, lsr #2	@ r7 = SHOT_SEL + cursor / 6 (V1.2.0: 0x200000f8 + cursor / 6, + 0xe12 below)
 	sub.w r2, r3, r3, lsl #2
 	add.w r1, r1, r2, lsl #1
-	ldrb.w r0, [r7, #0xe12]
+	ldrb.w r0, [r7, #0x0]	@ mark byte of the page
 	uxtb r1, r1
 	movs r2, #1
 	lsls r2, r1
 	tst r2, r0
-	addw r1, r7, #0xe12
+	addw r1, r7, #0x0
 	beq.w .L0800c53a
 	bics r0, r2
 	strb r0, [r1]

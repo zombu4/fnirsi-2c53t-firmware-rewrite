@@ -91,6 +91,7 @@
 	.equ	V_END,		0x90
 
 	.equ	REMOTE_CODE,	0x80		@ queue code that runs the posted job in the key or display task
+	.equ	RESTORE_CODE,	0x81		@ key queue code: meter_restore (saved meter function, usb_remote.s)
 	.equ	LOCK_VARS,	V + V_END	@ 8 bytes: storage lock owner, count (src/storage.s)
 	.equ	JOB_STACK_TOP,	0x20037FB0	@ private stack of the jobs, down to LOCK_VARS + 8 (744 bytes;
 						@ deepest use measured 588 bytes, 2026-11-18, NOTES.md); above

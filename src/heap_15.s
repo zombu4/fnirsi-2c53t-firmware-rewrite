@@ -236,6 +236,11 @@ free_units_of_32_bytes:
 @ Writes the unit count into every entry of the run and returns the word
 @ stored at 0x20001078 plus index*0x20, index = lowest entry of the run
 @ (0x0803aeec..0x0803aef0).
+@ This rewrite (design r2 2.0): the scan starts at byte offset 0x2b9e (entry 0x15cf) with the
+@ counter at 0x15c0, 349 passes, 0x15d0 entries; the run found always lies at or below the start
+@ entry, so the units 0x15d0..0x15df (0x20033DC0..0x20033FBF with pool base 0x200083C0) are never
+@ handed out. They hold the screenshot list, the gallery marks and the V2 variables
+@ (src/parts/reserved_ram.inc). The pass counting and the index arithmetic are unchanged.
 @ ----------------------------------------------------------------------------
 @ This rewrite: the allocation runs with interrupts masked (PRIMASK saved and restored), so a task
 @ switch cannot fall between the scan for a free run and the writing of its unit counts. V1.2.0 had
@@ -281,9 +286,9 @@ alloc_units_body:
 	it	ne
 	addne.w	r1, r2, r4, lsr #0x5	@ r1 = units needed (size rounded up to 32 bytes)
 	ldr.w	r12, [r8, #0xc]		@ table base
-	movw	r2, #0x2bbe
+	movw	r2, #0x2b9e			@ V1.2.0: 0x2bbe (entry 0x15df); see the header
 	add.w	r4, r12, r2
-	movw	r2, #0x15d0
+	movw	r2, #0x15c0			@ V1.2.0: 0x15d0
 .L0803ad40:
 	ldrh	r7, [r4, #0x0]
 	cmp	r7, #0x0

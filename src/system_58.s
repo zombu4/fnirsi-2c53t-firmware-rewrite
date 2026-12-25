@@ -112,7 +112,10 @@
 @ calls it with "3:/System file/162.jpg" (0x0802c094), 0x50, 0x52 only if bit
 @ 14 of 0x40011008 is clear; the pass repeats while bit 8 of 0x40011008 is
 @ set; once it reads clear a delay of 5 units follows and the loop restarts
-@ if bit 8 is set again; then 0x40011010 = 0x200, word 0x20036b80 =
+@ if bit 8 is set again (this firmware: the bit-8 test and the delay run in
+@ charge_tick, charge_screen.s, which also turns the backlight off after 30 s
+@ without a key and on again at a key, design r2 2.7; charge_loop_next and
+@ charge_debounce_done are the two re-entry points); then 0x40011010 = 0x200, word 0x20036b80 =
 @ 0x0803a23d, alloc_units_of_32_bytes(1) and alloc_units_of_32_bytes(0x102c),
 @ file_open(second buffer, "2:/LOGO/LOGO2C53T.jpg" (0x080bc66b), 0) and the
 @ result byte is stored in the first buffer.
@@ -1148,6 +1151,9 @@ system_bring_up:
 	movs	r7, #0
 	b.n	.L0802b364
 .L0802b354:
+	.global	charge_debounce_done
+	.thumb_func
+charge_debounce_done:			@ end of the 5 ms debounce (charge_tick): SysTick stopped, VAL 0, PC8 again
 	ldr	r0, [r1]
 	bic	r0, r0, #1
 	str	r0, [r1]
@@ -1156,6 +1162,9 @@ system_bring_up:
 	lsls	r0, r0, #0x17
 	bpl.n	.L0802b40e
 .L0802b364:
+	.global	charge_loop_next
+	.thumb_func
+charge_loop_next:			@ next pass of the charging picture loop (charge_tick)
 	add.w	r11, r11, #1
 	uxtb.w	r0, r11
 	movw	r1, #0xcccd
@@ -1187,39 +1196,10 @@ system_bring_up:
 	movw	r2, #0x1000
 	movt	r2, #0x4001
 .L0802b3ba:
-	ldr	r0, [r2, #8]
-	lsls	r0, r0, #0x17
-	bmi.n	.L0802b364
-	movw	r0, #0x2b20
-	movt	r0, #0x2000
-	ldr	r0, [r0]
-	movw	r1, #0xe010
-	add.w	r0, r0, r0, lsl #2
-	movt	r1, #0xe000
-	str	r0, [r1, #4]		@ delay 5 units
-	str	r7, [r1, #8]
-	ldr	r0, [r1]
-	orr	r0, r0, #1
-	str	r0, [r1]
-	nop
-.L0802b3e4:
-	ldr	r0, [r1]
-	and	r0, r0, #0x10001
-	cmp	r0, #1
-	bne.n	.L0802b354
-	ldr	r0, [r1]
-	and	r0, r0, #0x10001
-	cmp	r0, #1
-	bne.n	.L0802b354
-	ldr	r0, [r1]
-	and	r0, r0, #0x10001
-	cmp	r0, #1
-	bne.n	.L0802b354
-	ldr	r0, [r1]
-	and	r0, r0, #0x10001
-	cmp	r0, #1
-	beq.n	.L0802b3e4
-	b.n	.L0802b354
+	b.w	charge_tick		@ charge_screen.s: PC8 test, the 5 ms debounce, and the screen-off
+					@ after 30 s idle (design r2 2.7). V1.2.0 had the PC8 test and the
+					@ debounce here (now in charge_tick, unchanged), 0x54 bytes; these
+					@ 4 bytes leave the section a multiple of 4 shorter (0x50).
 .L0802b40e:
 	.global	charge_loop_exit
 	.thumb_func

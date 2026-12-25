@@ -187,8 +187,8 @@ the physical keys are not part of the firmware; this table gives the function on
 
 | cmd | Name | Request | Answer data |
 |---|---|---|---|
-| 0x50 | SETTINGS_GET | - | backlight (u8 25..100), sound (u8 0..10), auto shutdown (u8 0 off, 1..3 the menu's three times), startup option (u8 0..2, the menu's three entries) |
-| 0x51 | SETTINGS_SET | the same four bytes | the settings now in effect (in RAM, backlight applied at once; not saved) |
+| 0x50 | SETTINGS_GET | - | backlight (u8 25..100), sound (u8 0..10), auto shutdown (u8 0 off, 1..3 the menu's three times), startup option (u8 0..4: 0 None, 1 Multimeter, 2 Oscilloscope, 3 Signal Generator, 4 Last used), grid brightness (u8 1..10) |
+| 0x51 | SETTINGS_SET | the first four bytes of SETTINGS_GET, optionally followed by grid brightness (4 or 5 bytes; any other length, or a value out of range, is refused with status 2) | the settings now in effect (in RAM, backlight applied at once, the grid from the next frame on; not saved) |
 | 0x52 | SETTINGS_SAVE | - | answer; then the meter writes its settings page (the same routine as when it powers off) and restarts; the port goes away and comes back |
 | 0x53 | CAL_READ | offset (u32) | total (u32), up to 256 bytes of the settings / calibration page 0x08006000..0x080067FF |
 

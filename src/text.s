@@ -590,3 +590,17 @@ t_080bc412:	.asciz "3:/System file/140.jpg"
 t_080bc4c5:	.asciz "3:/System file/143.jpg"
 	.global t_080bc533
 t_080bc533:	.asciz "3:/System file/145.jpg"
+
+@ ----------------------------------------------------------------------------
+@ Startup on Boot choices of this firmware (design r2 2.4): the four vendor choices plus "Last used"
+@ (value 4 of byte 0x2000105c: boot opens the instrument used last). startup_texts, word i = text of
+@ choice i, is read by draw_page_by_selector_nibble case 1 (ui_pages_77.s) instead of d_0804c208
+@ (src/rodata.s, kept unchanged so the fixed rodata does not shift). t_last_used has no vendor
+@ counterpart (V1.2.0 had no such choice).
+@ ----------------------------------------------------------------------------
+	.global t_last_used
+t_last_used:	.asciz "Last used"
+	.p2align 2
+	.global startup_texts
+startup_texts:
+	.word	t_080bc220, t_080bcb54, t_080bc225, t_080bcbab, t_last_used	@ None .. Signal Generator, Last used

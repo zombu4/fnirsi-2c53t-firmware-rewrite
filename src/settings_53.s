@@ -50,7 +50,10 @@
 @ the heap held, programmed into 0x08006130..0x080061FF at every save). This firmware:
 @ settings_buffer_alloc fills the buffer with the page's first 0x200 bytes first, so only the packed
 @ values change, and settings_pack_done skips the whole flash part (erase and program of the page
-@ that also holds the calibration) when the packed buffer equals the page.
+@ that also holds the calibration) when the packed buffer equals the page. settings_pack_done also
+@ writes this firmware's settings record (last instrument, meter function, grid brightness) into
+@ buffer bytes 0x130..0x13F (record_pack, src/settings_record.s; design r2 2.1); 0x000..0x12F
+@ stay this function's alone and 0x140..0x7FF are programmed from the page copy as before.
 @ Flash part: disables interrupts (cpsid i, never re-enabled here), writes the
 @ keys 0x45670123 and 0xcdef89ab to 0x40022004 and to 0x40022044, copies 0x800
 @ bytes from 0x08006000 to RAM 0x200022c8; when all 256 halfwords of the first
