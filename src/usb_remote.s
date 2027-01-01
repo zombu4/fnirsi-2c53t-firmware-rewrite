@@ -14,7 +14,9 @@
 @   every other code goes to the vendor table exactly as before;
 @ - the key task skips its dispatch while autoset / auto-correction run (bytes 0x20000127, 0x20000128,
 @   0x2000012B, 0x20001024) and while a screenshot is saved (0x20000F08 1 or 0xFF): a job posted then is
-@   dropped by the dispatcher, the usb task takes it back after 500 ms and answers status 4 (busy).
+@   dropped by the dispatcher, the usb task takes it back after 500 ms and answers status 4 (busy). Nothing
+@   runs it later: the host sends the request again. Keys of KEY, PAGE and DRIVE 0 go the same way
+@   (post_key, usb_ctl.s: KEYIN_CODE), so a key the meter ignores is answered with status 4 too.
 @ Jobs change settings through the vendor key handlers (the functions of the key table d_08046548), so
 @ every change has the vendor's side effects (meter-chip commands, FPGA commands, redraws); scope menu
 @ items are applied through the menu's own handler (menu_apply).
@@ -63,6 +65,7 @@
 	.include "common/layout.inc"
 	.include "src/parts/usb_ctl.inc"
 	.include "src/parts/reserved_ram.inc"
+	.include "src/parts/tools.inc"
 
 	.equ	DMM_INDEX,	0x20001025
 	.equ	DMM_SUB,	0x2000102E
@@ -71,6 +74,8 @@
 	.equ	DMM_REL_B,	0x20001035
 	.equ	DMM_DETECT,	0x20001055
 	.equ	SC_SEL,		0x2000044C
+	.equ	KEY_REPEAT,	0x20002D50		@ halfword: key repeat mask
+	.equ	FPGA_QUEUE,	0x20002D78		@ queue of the FPGA task's commands (scope_acq_49.s)
 	.equ	SC_COUPLING,	0x200000F8
 	.equ	SC_VDIV,	0x200000FA
 	.equ	SC_OFFSET,	0x200000FC
@@ -104,7 +109,8 @@
 @ ============================================================================
 
 @ key_task_dispatch - called by the key task's dispatcher with r0 = received code (keys_26.s).
-@ REMOTE_CODE runs the posted job; RESTORE_CODE (posted by meter_track) runs meter_restore; other
+@ REMOTE_CODE runs the posted job; RESTORE_CODE (posted by meter_track) runs meter_restore; LINK_CODE
+@ (posted by meterbox_track) runs meterbox_job; tools_menu_key and tool_key (tools.s) see keys first; other
 @ codes are recorded for the KEY_PRESSED event and go to the vendor handler of the key table
 @ d_08046548 (code n -> word n - 1), as the dispatcher did itself. The meter's function keys 2
 @ (auto), 4 (sub-function / unit), 13 and 14 (index - 1 / + 1) on UI page 1 (page byte & 0x7F, n6)
@@ -113,16 +119,101 @@
 	.thumb_func
 	.type	key_task_dispatch, %function
 key_task_dispatch:
+	cmp	r0, #POWEROFF_CODE		@ a timer's power-off request (storage.s)
+	it	eq				@ yes
+	moveq	r0, #1				@ it runs as the power key does
 	cmp	r0, #REMOTE_CODE
 	bne	1f
 	movs	r0, #V_KJOB
 	b	run_posted_job
 1:	cmp	r0, #RESTORE_CODE
 	beq	meter_restore
+	cmp	r0, #LINK_CODE
+	beq.w	meterbox_job			@ meterbox.s: the meter link follows the page
+	cmp	r0, #REARM_CODE
+	beq.w	qual_rearm_job			@ trigger2.s: a rejected Single shot runs again
+	cmp	r0, #TOOLJOB_CODE
+	beq.w	tool_job			@ sweep.s: the scope change a tool asked for
+	cmp	r0, #CLOSE_CODE
+	beq.w	tool_nomem_close		@ tools.s: a tool page that got no memory
+	cmp	r0, #RETRY_CODE
+	beq.w	tool_retry_job			@ tools.s: a pending restore before a tool opens
+	cmp	r0, #KEYIN_CODE			@ a key handed over by the usb task (post_key)?
+	bne	3f				@ no: a key from the queue
+	ldr	r1, =V2				@ the mailbox's block
+	cpsid	i				@ the usb task may be giving the key up
+	ldrb	r0, [r1, #V2_UKEY]		@ a published key, or a UK_ state
+	subs	r2, r0, #1			@ 0 .. UK_KEYS - 1 for a published key
+	cmp	r2, #UK_KEYS			@ published?
+	bhs	4f				@ no
+	ldr	r2, =TICKS			@ the kernel's tick count
+	ldr	r2, [r2]			@ now
+	ldr	r3, =KEY_DEADLINE		@ the word with the end of the time to take it
+	ldr	r12, [r3]			@ that end
+	subs	r12, r2, r12			@ now - end (the sign holds across a wrap)
+	bpl	5f				@ the time has passed: refused
+	add	r2, r2, #500			@ the handler's 500 ticks run from this admission
+	str	r2, [r3]			@ their end, written before the usb task can see UK_RUN
+	movs	r2, #UK_RUN			@ taken: its handler runs
+	strb	r2, [r1, #V2_UKEY]		@ tells the usb task
+	b	4f				@ admitted
+5:	movs	r0, #UK_DROP			@ refused, and r0 no longer names a key: nothing runs below
+	strb	r0, [r1, #V2_UKEY]		@ the waiting usb task answers busy and frees the mailbox
+4:	cmp	r0, #UK_CANCEL			@ the code of a key that was given up?
+	itt	eq				@ yes
+	moveq	r2, #0				@ free
+	strbeq	r2, [r1, #V2_UKEY]		@ a later key can be published
+	cpsie	i				@ interrupts on again
+	subs	r2, r0, #1			@ published, as read above?
+	cmp	r2, #UK_KEYS			@ compare
+	it	hs				@ no
+	bxhs	lr				@ then nothing runs
+3:	push	{r4, lr}			@ every key: run it, then look at a pending restore
+	bl	key_handle			@ the key's own handlers
+	ldr	r1, =V2				@ the mailbox's block
+	ldrb	r0, [r1, #V2_UKEY]		@ did the handler of a handed-over key just return?
+	cmp	r0, #UK_RUN			@ one key runs at a time, so this one was it
+	itt	eq				@ yes
+	moveq	r0, #0				@ free
+	strbeq	r0, [r1, #V2_UKEY]		@ the usb task builds its answer now
+	pop	{r4, lr}			@ back
+	b.w	tool_pending_track		@ tools.s: records the change for a pending restore, no stack here
+
+@ keyin_drop - key task: its gates drop a KEYIN_CODE (keys_26.s). A published key is marked UK_DROP (the
+@ waiting usb task answers busy and frees the mailbox); a given-up one is freed here. Clobbers r0-r2.
+	.global	keyin_drop
+	.thumb_func
+	.type	keyin_drop, %function
+keyin_drop:
+	ldr	r1, =V2				@ the mailbox's block
+	cpsid	i				@ the usb task may be giving the key up
+	ldrb	r0, [r1, #V2_UKEY]		@ a published key, or a UK_ state
+	subs	r2, r0, #1			@ 0 .. UK_KEYS - 1 for a published key
+	cmp	r2, #UK_KEYS			@ published?
+	itt	lo				@ yes
+	movlo	r2, #UK_DROP			@ refused
+	strblo	r2, [r1, #V2_UKEY]		@ tells the usb task
+	cmp	r0, #UK_CANCEL			@ given up already?
+	itt	eq				@ yes
+	moveq	r2, #0				@ free
+	strbeq	r2, [r1, #V2_UKEY]		@ a later key can be published
+	cpsie	i				@ interrupts on again
+	bx	lr				@ back
+
+@ key_handle - r0 = key code: records it and gives it to the hooks, then to the vendor handler.
+	.thumb_func
+	.type	key_handle, %function
+key_handle:
 	push	{r0, lr}
 	bl	key_event_record
 	ldr	r0, [sp]
-	bl	trend_key			@ trend.s: keys while the trend page is open
+	bl	qual_key			@ trigger2.s: a key ends a pending re-arm
+	cbnz	r0, 5f
+	ldr	r0, [sp]
+	bl	tool_key			@ tools.s: keys while a tool page is open
+	cbnz	r0, 5f
+	ldr	r0, [sp]
+	bl	tools_menu_key			@ tools.s: the Tools submenu of the scope menu
 	cbnz	r0, 5f
 	ldr	r0, [sp]
 	bl	usercal_key			@ usercal.s: calibration mode, its settings, shortcuts
@@ -194,7 +285,8 @@ meter_key:
 @ RST := 0 at 3 tries (give up: the meter stays as it is, FSAVE is kept), else 1. FSAVE is never
 @ written here, so a dropped or failed restore keeps the saved function (M4). Clobbers r0-r3, r12;
 @ keeps r4-r11. (design r2 2.3)
-@ On the trend page (8) the page byte reads 1 for the call (trend_page_borrow / _return).
+@ On the tool page, or the scope page with the meter box, the page byte reads 1 for the call
+@ (trend_page_borrow / _return).
 	.thumb_func
 	.type	meter_restore, %function
 meter_restore:
@@ -236,7 +328,8 @@ meter_restore:
 @ (ui_keys_68.s). REMOTE_CODE runs the posted job; other codes go to the vendor table d_0804be74
 @ (code n -> word n), as the dispatcher did itself. Codes from UC_CODE_DRAW on go to
 @ usercal_display (usercal.s); in calibration mode code 0x1E (statistics panel) draws the
-@ calibration panel in its place.
+@ calibration panel in its place. CFG_CODE writes TOOLS.BIN. The meter drawing codes 0x1A..0x1E are
+@ dropped while the page byte is borrowed, and off the meter page with the meter box on or on the tool page.
 	.global	display_task_dispatch
 	.thumb_func
 	.type	display_task_dispatch, %function
@@ -245,9 +338,33 @@ display_task_dispatch:
 	bne	1f
 	movs	r0, #V_DJOB
 	b	run_posted_job
-1:	cmp	r0, #TR_CODE_SYNC		@ trend.s
-	beq	trend_display
-	cmp	r0, #WV_CODE_DELETE		@ wavefiles.s
+1:	cmp	r0, #TR_CODE_SYNC		@ tools.s: trend_display, then another tool's drawing
+	beq.w	tool_display
+	cmp	r0, #CFG_CODE			@ tools.s: write TOOLS.BIN
+	beq.w	tools_cfg_save
+	cmp	r0, #RESTMSG_CODE		@ tools.s: a setting a tool could not put back
+	beq.w	tool_restore_msg
+	sub	r1, r0, #0x1A			@ meter drawing codes 0x1A..0x1E
+	cmp	r1, #4
+	bhi	12f
+	ldr	r1, =V4 + V5_PTR		@ the tools block
+	ldr	r1, [r1]
+	cbz	r1, 12f				@ none
+	ldr	r2, =UI_PAGE			@ the page shown
+	ldrb	r2, [r2]
+	and	r2, r2, #0x7F
+	ldrb	r3, [r1, #T_BORROW]		@ page byte borrowed by the key task
+	cmp	r3, #0
+	bne	11f				@ yes: not the meter page on screen
+	cmp	r2, #1				@ the meter page draws them
+	beq	12f
+	ldrb	r3, [r1, #T_BOX]		@ meter box on
+	cmp	r3, #0
+	bne	11f
+	cmp	r2, #8				@ tool page
+	bne	12f
+11:	bx	lr				@ dropped: nothing of the meter is drawn here
+12:	cmp	r0, #WV_CODE_DELETE		@ wavefiles.s
 	beq.w	wave_delete
 	cmp	r0, #0x16			@ generator page opened: scan the wave files
 	beq.w	wave_open
@@ -287,10 +404,12 @@ run_posted_job:
 9:	pop	{r4, pc}
 
 @ key_event_record - r0 = key code; appends it to the key event ring while DTR is set (dropped
-@ when the ring is full). Key task only (single writer of V_EVKH).
+@ when the ring is full). Key task only (single writer of V_EVKH). Interrupts off from the DTR test to the
+@ new head (task context, entered with them on): session_end empties the ring before or after, never between.
 	.thumb_func
 key_event_record:
 	ldr	r3, =V
+	cpsid	i				@ no bus reset or DTR change during the record
 	ldrb	r1, [r3, #V_DTR]
 	cbz	r1, 9f
 	ldrb	r1, [r3, #V_EVKH]
@@ -302,7 +421,8 @@ key_event_record:
 	add	r12, r3, #V_EVK
 	strb	r0, [r12, r1]
 	strb	r2, [r3, #V_EVKH]
-9:	bx	lr
+9:	cpsie	i				@ interrupts on again
+	bx	lr
 
 @ ============================================================================
 @ usb task side
@@ -365,6 +485,7 @@ run_job:
 
 @ job_then_state - r0 = job function, r1 = task. Runs the job; status 0 answers with the STATE
 @ record, any other status answers that status alone.
+	.global	job_then_state		@ also GEN_SET (usb_ctl.s)
 	.thumb_func
 job_then_state:
 	push	{r4, lr}
@@ -478,6 +599,7 @@ job_dmm_function:
 @ shows the function, 4 when not, or dmm_ready's 3 / 4 (other page / detection: no key pressed).
 @ It is the former body of job_dmm_function, shared with meter_restore (design r2 2.3). Clobbers
 @ r0-r3, r12; keeps r4-r11.
+	.global	dmm_function_set			@ also meterbox.s
 	.thumb_func
 	.type	dmm_function_set, %function
 dmm_function_set:
@@ -547,6 +669,7 @@ dmm_sub_of:					@ sub-function per function (1 DC / diode, 2 AC / continuity)
 @ job_dmm_hold / job_dmm_relative - r0 = payload {on}. Presses key 15 / 7 when the flag differs;
 @ status 3 when the key handler did not change it (relative is refused by the meter for auto, diode /
 @ continuity and temperature, and while it has no reading).
+	.global	job_dmm_hold				@ also meterbox.s
 	.thumb_func
 job_dmm_hold:
 	push	{r4, r5, r6, lr}
@@ -584,6 +707,7 @@ job_dmm_relative:
 scope_ready:
 	ldr	r0, =UI_PAGE
 	ldrb	r0, [r0]
+	and	r0, r0, #0x7F			@ without the low battery bit
 	cmp	r0, #2
 	ite	eq
 	moveq	r0, #0
@@ -692,21 +816,27 @@ select_value:
 	.thumb_func
 menu_apply:
 	push	{r4, r5, r6, lr}
+	mov	r5, r0				@ the item, kept over page_borrow
+	mov	r6, r1				@ the value
+	movs	r0, #9				@ the menu page
+	bl	page_borrow			@ trend.s: r0 = the page byte as it was
 	ldr	r4, =UI_PAGE
-	ldr	r5, [r4]			@ page, sub-mode, item, value (0x20001060..63)
-	movs	r2, #9
-	strb	r2, [r4, #0]
+	ldr	r1, [r4]			@ page, sub-mode, item, value (0x20001060..63)
+	bfi	r1, r0, #0, #8			@ with the page byte as it was
 	movs	r2, #1
 	strb	r2, [r4, #1]
-	strb	r0, [r4, #2]
-	strb	r1, [r4, #3]
+	strb	r5, [r4, #2]
+	strb	r6, [r4, #3]
+	mov	r5, r1				@ r5 = the four bytes as they were
 	bl	fn_0800bd60
-	ldrb	r0, [r4, #0]
-	and	r0, r0, #0x80
-	and	r1, r5, #0x7F
-	orr	r0, r0, r1
-	bfi	r5, r0, #0, #8
-	str	r5, [r4]
+	mrs	r2, primask			@ the timer stays out
+	cpsid	i				@ held off
+	ldrb	r0, [r4, #0]			@ the page byte now
+	and	r0, r0, #0x80			@ a warning set during the handler
+	orr	r0, r0, r5			@ with the saved byte, its warning kept
+	bfi	r5, r0, #0, #8			@ into the low byte of the saved word
+	str	r5, [r4]			@ page and menu bytes back
+	msr	primask, r2			@ interrupts as before
 	pop	{r4, r5, r6, pc}
 
 @ SCOPE_TIMEBASE: index 0..28.
@@ -718,14 +848,359 @@ cmd_scope_timebase:
 	ldrb	r0, [r5]
 	cmp	r0, #28
 	bhi	9f
-	ldr	r0, =job_scope_timebase
+	ldr	r0, =job_usb_timebase
 	movs	r1, #0
 	b	job_then_state
 9:	movs	r0, #2
 	b	answer_status
 
+	.global	job_scope_timebase			@ also tool_restore_hw (tools.s)
 	.thumb_func
 job_scope_timebase:
+	ldr	r1, =scope_timebase_now		@ the job
+	b	scope_borrowed			@ under a plain scope page
+
+@ scope_borrowed - r0 = payload, r1 = scope job: the key handlers act on page byte 2 only, so under the low
+@ battery warning (byte 0x82) the job runs with the page borrowed as plain 2 and the warning comes back
+@ after it. Returns the job's status. Keeps r4..r11.
+	.thumb_func
+	.type	scope_borrowed, %function
+scope_borrowed:
+	push	{r4, r5, r6, lr}
+	mov	r4, r0				@ payload
+	mov	r5, r1				@ the job
+	movs	r6, #0				@ r6 = the borrowed byte, 0 none
+	ldr	r0, =UI_PAGE			@ the page byte
+	ldrb	r0, [r0]			@ read it
+	cmp	r0, #0x82			@ the scope page with the warning?
+	bne	1f				@ no
+	movs	r0, #2				@ plain scope page
+	bl	page_borrow			@ trend.s
+	mov	r6, r0				@ as it was
+1:	mov	r0, r4				@ payload
+	blx	r5				@ the job
+	cbz	r6, 9f				@ nothing borrowed
+	mov	r4, r0				@ its status
+	mov	r0, r6				@ the byte as it was
+	bl	page_return			@ trend.s: back
+	mov	r0, r4				@ status
+9:	pop	{r4, r5, r6, pc}
+
+@ job_usb_* - the posted form of the scope jobs (USB commands): after a success the fields asked for are
+@ recorded for a pending tool restore (tools.s). r0 = payload.
+	.macro	USBJOB name, job, record
+	.thumb_func
+	.type	\name, %function
+\name:
+	push	{r4, lr}
+	mov	r4, r0				@ payload
+	bl	\job				@ the job
+	cbnz	r0, 9f				@ refused: nothing recorded
+	mov	r0, r4				@ payload
+	bl	\record				@ tools.s
+	movs	r0, #0				@ done
+9:	pop	{r4, pc}
+	.endm
+
+	USBJOB	job_usb_run, job_scope_run, tool_rec_run
+	USBJOB	job_usb_timebase, job_scope_timebase, tool_rec_timebase
+	USBJOB	job_usb_trigger, job_scope_trigger, tool_rec_trigger
+
+@ job_usb_channel - r0 = payload: as the jobs above. The channel's fields and what the keys change with
+@ them (trigger level and source, selection byte, key repeat mask) are taken first; a command that fails
+@ after writing has them put back (channel_undo_now), which reads all of it back; what did not return is
+@ tried again under a fresh page borrow, three passes in all, so the host's refused command leaves the
+@ scope as it was and a pending tool restore records nothing of it. When it still differs the status is 8
+@ and what stands is not taken as the user's choice (tool_pending_rebase). Output: r0 = the status.
+	.equ	UNDO_LEVEL,	8		@ halfword in the record: trigger level (after the payload form)
+	.equ	UNDO_SOURCE,	10		@ trigger source
+	.equ	UNDO_SEL,	11		@ selection byte
+	.equ	UNDO_REPEAT,	12		@ halfword: key repeat mask
+	.equ	UNDO_BYTES,	16		@ size of the record, 8-byte multiple
+	.equ	UNDO_PASSES,	3		@ passes of the undo
+	.global	job_usb_channel
+	.thumb_func
+	.type	job_usb_channel, %function
+job_usb_channel:
+	push	{r4, r5, r6, lr}		@ four words
+	sub	sp, #UNDO_BYTES			@ [sp] = the record before, sp 8-byte aligned
+	mov	r4, r0				@ r4 = the command's payload
+	bl	tool_pending_track		@ tools.s: changes up to here are the user's
+	ldrb	r0, [r4, #0]			@ channel
+	mov	r1, sp				@ where to
+	bl	channel_take			@ the fields before
+	ldr	r0, =SC_TLEVEL			@ trigger level
+	ldrh	r0, [r0]			@ as it is
+	strh	r0, [sp, #UNDO_LEVEL]		@ kept
+	ldr	r0, =SC_TSOURCE			@ trigger source
+	ldrb	r0, [r0]			@ as it is
+	strb	r0, [sp, #UNDO_SOURCE]		@ kept
+	ldr	r0, =SC_SEL			@ selection byte
+	ldrb	r0, [r0]			@ as it is
+	strb	r0, [sp, #UNDO_SEL]		@ kept
+	ldr	r0, =KEY_REPEAT			@ key repeat mask
+	ldrh	r0, [r0]			@ as it is
+	strh	r0, [sp, #UNDO_REPEAT]		@ kept
+	mov	r0, r4				@ payload
+	bl	job_scope_channel		@ the job
+	mov	r5, r0				@ r5 = its status
+	cmp	r0, #0				@ failed?
+	bne	1f				@ yes: put back
+	mov	r0, r4				@ payload
+	bl	tool_rec_channel		@ tools.s: the user's choice
+	b	3f				@ done
+1:	movs	r6, #UNDO_PASSES		@ passes left
+2:	mov	r0, sp				@ the record before
+	ldr	r1, =channel_undo_now		@ put back what was written, read back
+	bl	scope_borrowed			@ under a plain scope page
+	cmp	r0, #0				@ all as before?
+	beq	3f				@ yes: the job's status stands
+	subs	r6, #1				@ one pass less
+	bne	2b				@ again
+	movs	r5, #8				@ status: failed and not all put back
+	bl	tool_pending_rebase		@ tools.s: the half state is not the user's
+3:	mov	r0, r5				@ the status
+	add	sp, #UNDO_BYTES			@ drop the record
+	pop	{r4, r5, r6, pc}		@ done
+
+@ channel_take - r0 = channel 0 / 1, r1 = 8 bytes: the channel's settings in SCOPE_CHANNEL's payload form.
+@ Leaf; changes r2.
+	.thumb_func
+	.type	channel_take, %function
+channel_take:
+	strb	r0, [r1, #0]			@ channel
+	ldr	r2, =SC_ENABLE			@ enable bits
+	ldrb	r2, [r2]			@ read them
+	lsrs	r2, r0				@ this channel's
+	and	r2, r2, #1			@ on or off
+	strb	r2, [r1, #1]			@ enabled
+	ldr	r2, =SC_VDIV			@ V/div steps
+	ldrb	r2, [r2, r0]			@ this channel's
+	strb	r2, [r1, #2]			@ step
+	ldr	r2, =SC_OFFSET			@ offsets
+	ldrb	r2, [r2, r0]			@ this channel's
+	strb	r2, [r1, #3]			@ offset
+	ldr	r2, =SC_COUPLING		@ couplings
+	ldrb	r2, [r2, r0]			@ this channel's
+	cmp	r2, #0				@ AC = 0
+	it	ne				@ else
+	movne	r2, #1				@ DC = 1
+	strb	r2, [r1, #4]			@ coupling
+	ldr	r2, =SC_PROBE			@ probes
+	ldrb	r2, [r2, r0]			@ this channel's
+	strb	r2, [r1, #5]			@ probe
+	ldr	r2, =SC_FFT			@ FFT bytes
+	ldrb	r2, [r2, r0]			@ this channel's
+	cmp	r2, #0				@ off = 0
+	it	ne				@ else
+	movne	r2, #1				@ on = 1
+	strb	r2, [r1, #6]			@ FFT
+	bx	lr				@ done
+
+@ channel_menus (inline: a called routine's frame would exceed the key task's stack bound) - r4 = payload,
+@ r5 = channel, r6 = menu item: probe, coupling and FFT (menu entries 1..3, each a toggle, which the
+@ vendor handler takes on a channel that is on or off) applied where they differ from the payload;
+@ r8 = 1 when one was. Changes r0..r3, r12.
+	.macro	channel_menus
+	ldr	r0, =SC_PROBE			@ probes
+	ldrb	r0, [r0, r5]			@ this channel's
+	ldrb	r1, [r4, #5]			@ wanted
+	cmp	r0, r1				@ same?
+	beq	.Lcm_coupling\@			@ yes
+	mov	r0, r6				@ item
+	movs	r1, #1				@ entry
+	bl	menu_apply			@ probe
+	mov	r8, #1				@ applied
+.Lcm_coupling\@:
+	ldr	r0, =SC_COUPLING		@ couplings
+	ldrb	r0, [r0, r5]			@ this channel's
+	cmp	r0, #0				@ AC = 0
+	it	ne				@ else
+	movne	r0, #1				@ DC = 1
+	ldrb	r1, [r4, #4]			@ wanted
+	cmp	r0, r1				@ same?
+	beq	.Lcm_fft\@			@ yes
+	mov	r0, r6				@ item
+	movs	r1, #2				@ entry
+	bl	menu_apply			@ coupling
+	mov	r8, #1				@ applied
+.Lcm_fft\@:
+	ldr	r0, =SC_FFT			@ FFT bytes
+	ldrb	r0, [r0, r5]			@ this channel's
+	cmp	r0, #0				@ off = 0
+	it	ne				@ else
+	movne	r0, #1				@ on = 1
+	ldrb	r1, [r4, #6]			@ wanted
+	cmp	r0, r1				@ same?
+	beq	.Lcm_done\@			@ yes
+	mov	r0, r6				@ item
+	movs	r1, #3				@ entry
+	bl	menu_apply			@ FFT
+	mov	r8, #1				@ applied
+.Lcm_done\@:
+	.endm
+
+@ channel_undo_now - r0 = the record of job_usb_channel (scope page): probe, coupling, FFT, then V/div and
+@ offset with the channel on (switched on for it when they differ), then the enable bit, the trigger
+@ source, the trigger level (after every step that moves it), the selection byte and the key repeat mask go
+@ back where they differ. Each is tried whether or not one before it failed, then all of it is read back.
+@ Output: r0 = 0 all as in the record, 1 something is not. Keeps r4..r11.
+	.thumb_func
+	.type	channel_undo_now, %function
+channel_undo_now:
+	push	{r4, r5, r6, r7, r8, lr}	@ six words
+	sub	sp, #8				@ the channel's fields for the read back
+	mov	r4, r0				@ r4 = record
+	movs	r8, #0				@ r8 = 1 once something was changed
+	bl	scope_ready			@ the scope page?
+	cmp	r0, #0				@ yes
+	bne.w	8f				@ no: no key acts, only the read back
+	ldrb	r5, [r4, #0]			@ r5 = channel
+	add	r6, r5, #3			@ r6 = menu item 3 / 4
+	movs	r7, #1				@ one bit
+	lsl	r7, r7, r5			@ r7 = enable bit
+	channel_menus				@ probe, coupling, FFT
+	ldr	r0, =SC_VDIV			@ V/div steps
+	ldrb	r0, [r0, r5]			@ this channel's
+	ldrb	r1, [r4, #2]			@ as before
+	cmp	r0, r1				@ same?
+	bne	11f				@ no: to be set
+	ldr	r0, =SC_OFFSET			@ offsets
+	ldrb	r0, [r0, r5]			@ this channel's
+	ldrb	r1, [r4, #3]			@ as before
+	cmp	r0, r1				@ same?
+	beq	20f				@ both as before
+11:	ldr	r0, =SC_ENABLE			@ enable bits
+	ldrb	r0, [r0]			@ read them
+	tst	r0, r7				@ on?
+	bne	12f				@ yes
+	mov	r0, r6				@ the channel's menu item
+	movs	r1, #0				@ its entry 0: on, for the keys to act
+	bl	menu_apply			@ switch on
+	mov	r8, #1				@ changed
+12:	ldr	r0, =SC_ENABLE			@ enable bits
+	ldrb	r0, [r0]			@ read them
+	tst	r0, r7				@ on now?
+	beq	20f				@ refused: read back finds it
+	mov	r8, #1				@ changed
+	movs	r0, #0				@ selection 0: V/div
+	mov	r1, r5				@ this channel
+	bl	select_value			@ select it
+	cbnz	r0, 1f				@ not reached
+	ldr	r0, =SC_VDIV			@ V/div steps
+	add	r0, r0, r5			@ this channel's
+	ldrb	r1, [r4, #2]			@ as before
+	movs	r2, #0				@ u8
+	movs	r3, #0				@ keys 11 / 12
+	bl	step_to				@ back
+1:	movs	r0, #1				@ selection 1: offset
+	mov	r1, r5				@ this channel
+	bl	select_value			@ select it
+	cbnz	r0, 20f				@ not reached
+	ldr	r0, =SC_OFFSET			@ offsets
+	add	r0, r0, r5			@ this channel's
+	ldrsb	r1, [r4, #3]			@ as before
+	movs	r2, #1				@ s8
+	movs	r3, #0				@ keys 11 / 12
+	bl	step_to				@ back
+20:	ldr	r0, =SC_ENABLE			@ enable bits
+	ldrb	r0, [r0]			@ read them
+	tst	r0, r7				@ this channel's
+	ite	ne				@ as 0 / 1
+	movne	r0, #1				@ on
+	moveq	r0, #0				@ off
+	ldrb	r1, [r4, #1]			@ as before
+	cmp	r0, r1				@ same?
+	beq	3f				@ yes
+	mov	r0, r6				@ the channel's menu item
+	movs	r1, #0				@ its entry 0: on / off
+	bl	menu_apply			@ toggle back
+	mov	r8, #1				@ redraw
+3:	ldr	r0, =SC_TSOURCE			@ trigger source (the enable handler moves it)
+	ldrb	r0, [r0]			@ as it is
+	ldrb	r1, [r4, #UNDO_SOURCE]		@ as before
+	cmp	r0, r1				@ same?
+	beq	4f				@ yes
+	movs	r0, #5				@ the trigger menu item
+	movs	r1, #2				@ its entry 2: source
+	bl	menu_apply			@ toggle back
+	mov	r8, #1				@ redraw
+4:	ldr	r0, =SC_TLEVEL			@ trigger level: the offset and V/div keys move it
+	ldrh	r1, [r4, #UNDO_LEVEL]		@ as before
+	ldrh	r2, [r0]			@ as it is
+	cmp	r1, r2				@ same?
+	beq	5f				@ yes
+	strh	r1, [r0]			@ back, as keys 11 / 12 store it
+	mov	r8, #1				@ redraw
+5:	ldr	r0, =SC_SEL			@ selection byte
+	ldrb	r1, [r4, #UNDO_SEL]		@ as before
+	ldrb	r2, [r0]			@ as it is
+	cmp	r1, r2				@ same?
+	beq	6f				@ yes
+	strb	r1, [r0]			@ back
+	mov	r8, #1				@ redraw
+6:	ldr	r0, =KEY_REPEAT			@ key repeat mask (key 5 writes it with the selection)
+	ldrh	r1, [r4, #UNDO_REPEAT]		@ as before
+	strh	r1, [r0]			@ back
+	cmp	r8, #0				@ anything changed?
+	beq	8f				@ no
+	ldr	r0, =SC_TMODE			@ trigger mode
+	ldrb	r0, [r0]			@ as it is
+	cmp	r0, #2				@ Single: the level keys send command 8 here (ui_keys_64.s)
+	bne	7f				@ other modes: they send none
+	ldr	r0, =SC_RUNNING			@ run flag
+	ldrb	r0, [r0]			@ running?
+	cmp	r0, #0				@ stopped: the keys send none
+	beq	7f				@ none
+	movs	r0, #8				@ command 8: the FPGA task reads the level and sends it
+	strb	r0, [sp]			@ the queue item (this area is filled again below)
+	ldr	r0, =FPGA_QUEUE			@ the FPGA task's queue
+	ldr	r0, [r0]			@ handle
+	mov	r1, sp				@ the item
+	mov	r2, #0xFFFFFFFF			@ wait for room, as the keys do
+	bl	queue_send_timeout		@ the level of the record reaches the FPGA
+7:	bl	scope_redraw			@ the scope page again
+8:	ldrb	r0, [r4, #0]			@ channel
+	mov	r1, sp				@ where to
+	bl	channel_take			@ its fields as they are now
+	ldr	r0, [sp, #0]			@ channel, enabled, V/div, offset
+	ldr	r1, [r4, #0]			@ before
+	cmp	r0, r1				@ same?
+	bne	9f				@ no
+	ldr	r0, [sp, #4]			@ coupling, probe, FFT
+	ldr	r1, [r4, #4]			@ before (its top byte is no field)
+	eors	r0, r0, r1			@ the bits that differ
+	lsls	r0, r0, #8			@ of the three fields
+	bne	9f				@ not the same
+	ldr	r0, =SC_TLEVEL			@ trigger level
+	ldrh	r0, [r0]			@ now
+	ldrh	r1, [r4, #UNDO_LEVEL]		@ before
+	cmp	r0, r1				@ same?
+	bne	9f				@ no
+	ldr	r0, =SC_TSOURCE			@ trigger source
+	ldrb	r0, [r0]			@ now
+	ldrb	r1, [r4, #UNDO_SOURCE]		@ before
+	cmp	r0, r1				@ same?
+	bne	9f				@ no
+	ldr	r0, =SC_SEL			@ selection byte
+	ldrb	r0, [r0]			@ now
+	ldrb	r1, [r4, #UNDO_SEL]		@ before
+	cmp	r0, r1				@ same?
+	bne	9f				@ no
+	ldr	r0, =KEY_REPEAT			@ key repeat mask
+	ldrh	r0, [r0]			@ now
+	ldrh	r1, [r4, #UNDO_REPEAT]		@ before
+	cmp	r0, r1				@ same?
+	bne	9f				@ no
+	movs	r0, #0				@ all as before
+	b	10f				@ done
+9:	movs	r0, #1				@ something is not
+10:	add	sp, #8				@ drop the fields
+	pop	{r4, r5, r6, r7, r8, pc}	@ done
+
+	.thumb_func
+	.type	scope_timebase_now, %function
+scope_timebase_now:
 	push	{r4, lr}
 	ldrb	r4, [r0]
 	bl	scope_ready
@@ -769,19 +1244,27 @@ cmd_scope_channel:
 	orrs	r0, r0, r1
 	cmp	r0, #1
 	bhi	9f
-	ldr	r0, =job_scope_channel
+	ldr	r0, =job_usb_channel
 	movs	r1, #0
 	b	job_then_state
 9:	movs	r0, #2
 	b	answer_status
 
-@ job_scope_channel - r0 = payload. Enables the channel first (menu entry 0), sets probe, coupling
-@ and FFT (menu entries 1..3, each a toggle, applied only when the value differs), the V/div step
-@ (selection 0) and the offset (selection 1) with keys 11 / 12 while the channel is on (status 3 when
-@ they differ on a channel that is off), and disables the channel last. A menu change ends with
-@ send_state_message_sequence, the scope page's full redraw (as when the menu is closed).
+@ job_scope_channel - r0 = payload. A channel that is off and stays off cannot have its V/div or offset
+@ changed: a payload that differs there is status 3 before anything is pressed. Else enables the channel
+@ first (menu entry 0), sets probe, coupling and FFT (the channel_menus macro; on or off), the V/div step
+@ (selection 0) and the offset (selection 1) with keys 11 / 12 while the channel is on, and disables the
+@ channel last. A menu change ends with send_state_message_sequence, the scope page's full redraw (as when
+@ the menu is closed). Status 4: a value read back differs.
+	.global	job_scope_channel			@ also tool_restore_hw (tools.s)
 	.thumb_func
 job_scope_channel:
+	ldr	r1, =scope_channel_now		@ the job
+	b	scope_borrowed			@ under a plain scope page
+
+	.thumb_func
+	.type	scope_channel_now, %function
+scope_channel_now:
 	push	{r4, r5, r6, r7, r8, lr}
 	mov	r4, r0				@ r4 = payload
 	movs	r8, #0				@ r8 = 1 once a menu entry was applied
@@ -792,8 +1275,25 @@ job_scope_channel:
 	add	r6, r5, #3			@ r6 = menu item 3 / 4
 	movs	r7, #1
 	lsl	r7, r7, r5			@ r7 = enable bit
-	ldrb	r0, [r4, #1]
-	cbz	r0, 1f
+	ldrb	r0, [r4, #1]			@ enabled wanted?
+	cmp	r0, #0				@ off
+	bne	11f				@ on: V/div and offset can be set
+	ldr	r0, =SC_ENABLE			@ enable bits
+	ldrb	r0, [r0]			@ read them
+	tst	r0, r7				@ on now?
+	bne	11f				@ yes: set before it is disabled
+	ldr	r0, =SC_VDIV			@ off and staying off: V/div
+	ldrb	r0, [r0, r5]			@ as it is
+	ldrb	r1, [r4, #2]			@ wanted
+	cmp	r0, r1				@ same?
+	bne	7f				@ no: refused, nothing changed
+	ldr	r0, =SC_OFFSET			@ offset
+	ldrsb	r0, [r0, r5]			@ as it is
+	ldrsb	r1, [r4, #3]			@ wanted
+	cmp	r0, r1				@ same?
+	bne	7f				@ no: refused, nothing changed
+11:	ldrb	r0, [r4, #1]			@ enabled wanted?
+	cbz	r0, 1f				@ off
 	ldr	r0, =SC_ENABLE
 	ldrb	r0, [r0]
 	tst	r0, r7
@@ -802,61 +1302,59 @@ job_scope_channel:
 	movs	r1, #0
 	bl	menu_apply			@ enable
 	movs	r8, #1
-1:	ldr	r0, =SC_PROBE
-	ldrb	r0, [r0, r5]
-	ldrb	r1, [r4, #5]
-	cmp	r0, r1
-	beq	2f
-	mov	r0, r6
-	movs	r1, #1
-	bl	menu_apply			@ probe
-	movs	r8, #1
-2:	ldr	r0, =SC_COUPLING
-	ldrb	r0, [r0, r5]
-	cmp	r0, #0
-	it	ne
-	movne	r0, #1
-	ldrb	r1, [r4, #4]
-	cmp	r0, r1
-	beq	3f
-	mov	r0, r6
-	movs	r1, #2
-	bl	menu_apply			@ coupling
-	movs	r8, #1
-3:	ldr	r0, =SC_FFT
-	ldrb	r0, [r0, r5]
-	cmp	r0, #0
-	it	ne
-	movne	r0, #1
-	ldrb	r1, [r4, #6]
-	cmp	r0, r1
-	beq	4f
-	mov	r0, r6
-	movs	r1, #3
-	bl	menu_apply			@ FFT
-	movs	r8, #1
-4:	cmp	r8, #0
+1:	channel_menus				@ probe, coupling, FFT
+	cmp	r8, #0
 	beq	41f
 	bl	scope_redraw
-41:	ldr	r0, =SC_ENABLE
+41:	ldr	r0, =SC_ENABLE			@ read back what the menu was to set
+	ldrb	r0, [r0]
+	ldrb	r1, [r4, #1]			@ enabled wanted?
+	cbz	r1, 42f				@ off: looked at after the disable
+	tst	r0, r7				@ on now?
+	beq	5f				@ refused
+42:	ldr	r0, =SC_PROBE
+	ldrb	r0, [r0, r5]			@ probe now
+	ldrb	r1, [r4, #5]			@ wanted
+	cmp	r0, r1				@ same?
+	bne	5f				@ refused
+	ldr	r0, =SC_COUPLING
+	ldrb	r0, [r0, r5]			@ coupling now
+	cmp	r0, #0				@ AC = 0
+	it	ne				@ else
+	movne	r0, #1				@ DC = 1
+	ldrb	r1, [r4, #4]			@ wanted
+	cmp	r0, r1				@ same?
+	bne	5f				@ refused
+	ldr	r0, =SC_FFT
+	ldrb	r0, [r0, r5]			@ FFT now
+	cmp	r0, #0				@ off = 0
+	it	ne				@ else
+	movne	r0, #1				@ on = 1
+	ldrb	r1, [r4, #6]			@ wanted
+	cmp	r0, r1				@ same?
+	bne	5f				@ refused
+	ldr	r0, =SC_ENABLE
 	ldrb	r0, [r0]
 	tst	r0, r7
-	beq	6f
+	beq	8f				@ off and staying off: V/div and offset were checked above
 	movs	r0, #0				@ V/div step at selection 0
 	mov	r1, r5
 	bl	select_value
-	cbnz	r0, 9f
+	cmp	r0, #0				@ failed?
+	bne	9f				@ its status
 	ldr	r0, =SC_VDIV
 	add	r0, r0, r5
 	ldrb	r1, [r4, #2]
 	movs	r2, #0
 	movs	r3, #0
 	bl	step_to
-	cbnz	r0, 9f
+	cmp	r0, #0				@ failed?
+	bne	9f				@ its status
 	movs	r0, #1				@ offset at selection 1
 	mov	r1, r5
 	bl	select_value
-	cbnz	r0, 9f
+	cmp	r0, #0				@ failed?
+	bne	9f				@ its status
 	ldr	r0, =SC_OFFSET
 	add	r0, r0, r5
 	ldrsb	r1, [r4, #3]
@@ -870,21 +1368,19 @@ job_scope_channel:
 	movs	r1, #0
 	bl	menu_apply
 	bl	scope_redraw
-	b	8f
-6:	ldr	r0, =SC_VDIV			@ channel off: V/div and offset cannot be changed
-	ldrb	r0, [r0, r5]
-	ldrb	r1, [r4, #2]
-	cmp	r0, r1
-	bne	7f
-	ldr	r0, =SC_OFFSET
-	ldrsb	r0, [r0, r5]
-	ldrsb	r1, [r4, #3]
-	cmp	r0, r1
-	beq	8f
-7:	movs	r0, #3
+	b	10f				@ read back: off now?
+7:	movs	r0, #3				@ V/div or offset of a channel that stays off
 	b	9f
 8:	movs	r0, #0
 9:	pop	{r4, r5, r6, r7, r8, pc}
+10:	ldr	r0, =SC_ENABLE			@ after the disable
+	ldrb	r0, [r0]
+	tst	r0, r7				@ still on?
+	bne	5f				@ the menu handler did not do it
+	movs	r0, #0				@ done
+	b	9b
+5:	movs	r0, #4				@ the menu handler did not do what was asked
+	b	9b
 
 @ scope_redraw - the scope page's full redraw: send_state_message_sequence for the current page.
 	.thumb_func
@@ -911,7 +1407,7 @@ cmd_scope_trigger:
 	ldrb	r0, [r5, #4]
 	cmp	r0, #2
 	bhi	9f
-	ldr	r0, =job_scope_trigger
+	ldr	r0, =job_usb_trigger
 	movs	r1, #0
 	b	job_then_state
 9:	movs	r0, #2
@@ -920,8 +1416,15 @@ cmd_scope_trigger:
 @ job_scope_trigger - r0 = payload. Source (menu entry 2; only while both channels are on, as in the
 @ menu: status 3 otherwise), edge (entry 1, toggles 0 / 1), mode (entry 0, cycles 0 -> 1 -> 2), then
 @ the level (selection 2, keys 11 / 12).
+	.global	job_scope_trigger			@ also ua_job (uartsend.s)
 	.thumb_func
 job_scope_trigger:
+	ldr	r1, =scope_trigger_now		@ the job
+	b	scope_borrowed			@ under a plain scope page
+
+	.thumb_func
+	.type	scope_trigger_now, %function
+scope_trigger_now:
 	push	{r4, r5, r6, lr}
 	mov	r4, r0
 	movs	r6, #0				@ r6 = 1 once a menu entry was applied
@@ -941,6 +1444,11 @@ job_scope_trigger:
 	movs	r1, #2
 	bl	menu_apply			@ source
 	movs	r6, #1
+	ldr	r0, =SC_TSOURCE			@ read back
+	ldrb	r0, [r0]
+	ldrb	r1, [r4, #0]			@ wanted
+	cmp	r0, r1				@ changed?
+	bne	6f				@ refused
 1:	movs	r5, #3				@ edge: at most 2 toggles
 2:	ldr	r0, =SC_TEDGE
 	ldrb	r0, [r0]
@@ -1029,7 +1537,7 @@ cmd_scope_run:
 	ldrb	r0, [r5]
 	cmp	r0, #1
 	bhi	9f
-	ldr	r0, =job_scope_run
+	ldr	r0, =job_usb_run
 	movs	r1, #0
 	b	job_then_state
 9:	movs	r0, #2
@@ -1037,15 +1545,28 @@ cmd_scope_run:
 
 	.thumb_func
 job_scope_run:
+	ldr	r1, =scope_run_now		@ the job
+	b	scope_borrowed			@ under a plain scope page
+
+	.thumb_func
+	.type	scope_run_now, %function
+scope_run_now:
 	push	{r4, lr}
 	ldrb	r4, [r0]
 	bl	scope_ready
 	cbnz	r0, 9f
+	bl	qual_disarm			@ trigger2.s: the host's run / stop ends a pending re-arm
 	ldr	r0, =SC_RUNNING
 	bl	byte_is_set
 	cmp	r0, r4
 	beq	8f
 	bl	fn_0800bd60			@ key 15: run / stop
+	ldr	r0, =SC_RUNNING			@ read back
+	bl	byte_is_set
+	cmp	r0, r4				@ as asked?
+	beq	8f				@ yes
+	movs	r0, #4				@ the handler did not do it
+	b	9f
 8:	movs	r0, #0
 9:	pop	{r4, pc}
 
@@ -1068,18 +1589,30 @@ cmd_scope_autocorrect:
 
 	.thumb_func
 job_scope_autoset:
-	push	{r4, lr}
-	ldr	r4, =fn_0800cb50
+	push	{r4, r5, r6, lr}
+	ldr	r4, =fn_0800cb50		@ key 2's handler
+	ldr	r5, =0x20000127			@ its running flag
 	b	1f
 	.thumb_func
 job_scope_autocorrect:
-	push	{r4, lr}
-	ldr	r4, =fn_0800df58
+	push	{r4, r5, r6, lr}
+	ldr	r4, =fn_0800df58		@ key 16's handler
+	ldr	r5, =0x20000128			@ its running flag
 1:	bl	scope_ready
 	cbnz	r0, 9f
+	ldr	r0, =UI_PAGE			@ the page byte
+	ldrb	r0, [r0]
+	cmp	r0, #2				@ under the low battery warning the acquisition does not run:
+	bne	7f				@ a started one would hold the keys, so nothing starts
 	blx	r4
-	movs	r0, #0
-9:	pop	{r4, pc}
+	ldrb	r0, [r5]			@ started?
+	cmp	r0, #0
+	ite	ne
+	movne	r0, #0				@ yes
+	moveq	r0, #3				@ refused
+	b	9f
+7:	movs	r0, #3				@ refused
+9:	pop	{r4, r5, r6, pc}
 
 @ SCOPE_WAVE: channel 0 / 1. Answer: channel, timebase, V/div step, probe, coupling, offset (s8),
 @ enabled, running, start (u16), count (u16), the 301 display samples (128 = centre). Copied with the
@@ -1236,41 +1769,102 @@ cmd_settings_set:
 
 @ SETTINGS_SAVE: answers, takes the meter off the bus and calls save_settings_to_flash(0x55), the
 @ vendor's settings write (it never returns); its end, settings_saved, restarts the meter instead of
-@ switching it off because V_SAVERST is set.
+@ switching it off because V_SAVERST is set.  Status 4 while an adjustment runs (adjust_busy, storage.s):
+@ the calibration tables are part old and part new, so nothing is saved and the meter keeps running. The
+@ save is admitted in the key task (job_save_reserve) before status 0 is sent, so no adjustment starts
+@ between the answer and the write; status 4 also when the key task does not take that job.
 	.global	cmd_settings_save
 	.thumb_func
 cmd_settings_save:
 	cbnz	r6, 9f
 	push	{r4, lr}
+	bl	adjust_busy			@ autoset / auto-correction / zero measurement running?
+	cmp	r0, #0				@ none?
+	bne.w	8f				@ one runs: refused (the key task would drop the job)
+	ldr	r0, =job_save_reserve		@ admit the save in the key task
+	movs	r1, #0				@ key task
+	bl	run_job				@ its status
+	cmp	r0, #0				@ admitted?
+	bne.w	7f				@ no: that status
 	movs	r0, #0
 	bl	answer_status
 	bl	drain_and_disconnect
-	bl	trend_before_save		@ trend.s: the user's trigger mode, not the trend's Auto
 	ldr	r0, =V
 	movs	r1, #1
 	strb	r1, [r0, #V_SAVERST]
 	movs	r0, #0x55
 	bl	save_settings_to_flash
 1:	b	1b				@ not reached
+8:	movs	r0, #4				@ busy: try again when the adjustment is done
+7:	pop	{r4, lr}			@ back as entered
+	b	answer_status
 9:	movs	r0, #2
 	b	answer_status
 	.ltorg					@ literals of the code above (4 KB ldr reach)
 
-@ drive_close_trend - usb task, DRIVE on: while the trend page is open the key task closes it
-@ (job_trend_close, trend.s). Returns r0 = 0 (closed or not open), else run_job's status 4.
+@ job_save_reserve - key task job of SETTINGS_SAVE: status 4 while an adjustment runs, else V2_SAVING is
+@ set and no start handler starts one any more (adj_begin, storage.s); the save ends in a restart.
+	.thumb_func
+	.type	job_save_reserve, %function
+job_save_reserve:
+	push	{r4, lr}
+	bl	adjust_busy			@ one running now?
+	cmp	r0, #0				@ none?
+	bne	1f				@ one: refused
+	ldr	r1, =V2				@ the reservation's block
+	movs	r2, #1				@ admitted
+	strb	r2, [r1, #V2_SAVING]		@ until the restart
+	pop	{r4, pc}			@ r0 = 0
+1:	movs	r0, #4				@ busy
+	pop	{r4, pc}
+
+@ drive_enter - usb task, DRIVE on, after the closes: the key task looks for an adjustment and shows
+@ page 7 in one step. Returns r0 = 0 (page 7 is set) or 4. Changes r0..r3, r12 and the flags.
+	.global	drive_enter			@ usb_ctl.s
+	.thumb_func
+	.type	drive_enter, %function
+drive_enter:
+	ldr	r0, =job_drive_enter		@ the step
+	movs	r1, #0				@ key task
+	b	run_job				@ its status
+
+@ job_drive_enter - key task job: status 4 while an adjustment runs (its acquisition stops on page 7 and
+@ would never finish), else page 7; from then on no start handler acts (they need the scope page).
+	.thumb_func
+	.type	job_drive_enter, %function
+job_drive_enter:
+	push	{r4, lr}
+	bl	adjust_busy			@ one running now?
+	cmp	r0, #0				@ none?
+	bne	1f				@ one: refused
+	ldr	r1, =UI_PAGE			@ the page byte
+	movs	r2, #7				@ the drive page
+	strb	r2, [r1]			@ shown
+	pop	{r4, pc}			@ r0 = 0
+1:	movs	r0, #4				@ busy
+	pop	{r4, pc}
+	.ltorg					@ their literals
+
+@ drive_close_trend - usb task, DRIVE on: while a tool page is open, or the meter box is on, the key
+@ task closes the tool and takes the link off (job_trend_close, trend.s). Returns r0 = 0 (done or
+@ nothing to do), else run_job's status 4.
 @ Changes r0..r3, r12 and the flags.
 	.global	drive_close_trend
 	.thumb_func
 	.type	drive_close_trend, %function
 drive_close_trend:
 	ldr	r0, =V4
-	ldrb	r0, [r0, #V4_TR_ON]
-	cmp	r0, #0
-	beq	1f
-	ldr	r0, =job_trend_close
+	ldrb	r1, [r0, #V4_TR_ON]
+	cbnz	r1, 2f				@ a tool page is open
+	ldr	r0, [r0, #V5_PTR]		@ the tools block
+	cbz	r0, 1f				@ none: nothing to close
+	ldrb	r0, [r0, #T_BOX]		@ meter box on?
+	cbz	r0, 1f				@ no: nothing to close
+2:	ldr	r0, =job_trend_close
 	movs	r1, #0
 	b	run_job
-1:	bx	lr
+1:	movs	r0, #0				@ nothing to do
+	bx	lr
 
 @ drive_close_cal - usb task, DRIVE on: in calibration mode the key task ends it (job_cal_close,
 @ usercal.s). Returns r0 = 0 (ended or not in the mode), else run_job's status 4.
@@ -1391,13 +1985,18 @@ job_screenshot:
 	pop	{r4, r5, r6, r7, r8, pc}
 
 @ tx_room_or_timeout - waits (1 tick at a time, at most 1000) until the tx ring has room for one
-@ screenshot frame (332 bytes) or the host is no longer configured; r0 = 1 room, 0 timeout.
+@ screenshot frame (332 bytes) or the host is no longer configured; r0 = 1 room, 0 timeout or the session of
+@ the SCREENSHOT request has ended (no further strip is read).
 	.thumb_func
 tx_room_or_timeout:
 	push	{r4, r5, r6, lr}
 	ldr	r4, =V
 	movw	r5, #1000
-1:	ldrb	r0, [r4, #V_CONF]
+1:	ldr	r0, [r4, #V_SESS]		@ the session now
+	ldr	r1, [r4, #V_RSESS]		@ the request's
+	cmp	r0, r1				@ still it?
+	bne	9f				@ ended: the job is obsolete
+	ldrb	r0, [r4, #V_CONF]
 	cbz	r0, 8f				@ not configured: send_frame drops the frame, no wait
 	ldr	r0, [r4, #V_TXH]		@ free = tail - head - 1 (mod 1024)
 	ldr	r1, [r4, #V_TXT]
@@ -1766,7 +2365,12 @@ str_equal:
 
 @ FILE_WRITE: offset (u32), total (u32), path (zero-terminated), chunk. Offset 0 creates / truncates
 @ the file and keeps it open (on drive 3: only the picture names of path_arg_write); each further chunk must continue at the bytes written so far; the file
-@ is closed when the total is reached (or by a new offset 0, or by FILE_DELETE).
+@ is closed when the total is reached (or by a new offset 0, or by FILE_DELETE). The transfer's path is kept
+@ behind the file object and its total in V_WTOT: a later chunk naming another path or total answers status 3
+@ and writes nothing. A chunk longer than what remains of the total answers status 2; a first chunk so rejected
+@ closes and opens nothing. The object is stored in V_WOBJ only once it is an open file, under the storage
+@ lock (storage_quiesce closes what V_WOBJ names).
+	.equ	FWOBJ_PATH,	0x102C		@ bytes of the file object; the transfer's path follows
 	.global	cmd_file_write
 	.thumb_func
 cmd_file_write:
@@ -1792,42 +2396,73 @@ cmd_file_write:
 	sub	r6, r1, r2
 	subs	r6, #1				@ r6 = chunk length
 	ldr	r0, [r5, #0]
-	cbnz	r0, 4f
+	cmp	r0, #0				@ a later chunk?
+	bne	4f				@ yes: continuation
 	mov	r0, r7				@ offset 0: open
 	mov	r1, r2
 	bl	path_arg_write			@ drive 2:, or 3:/System file/NNN.jpg
 	cmp	r0, #0
 	beq	96f
+	ldr	r0, [r5, #4]			@ the announced total
+	cmp	r6, r0				@ first chunk longer than it?
+	bhi	92f				@ yes: nothing is closed or opened
 	bl	write_close
 	ldr	r0, [r5, #4]
 	str	r0, [r4, #V_WTOT]
 	movs	r0, #0
 	str	r0, [r4, #V_WPOS]
-	movw	r0, #0x102C
+	movw	r0, #FWOBJ_PATH			@ the file object,
+	add	r0, r0, r8			@ and behind it the path
+	subs	r0, r0, r7			@ with its zero (chunk - path bytes)
 	bl	alloc_units_of_32_bytes
 	cmp	r0, #0
 	beq	95f
-	str	r0, [r4, #V_WOBJ]
+	str	r0, [sp, #4]			@ the object, private until it is a file
+	movw	r1, #FWOBJ_PATH			@ offset of the kept path
+	add	r1, r1, r0			@ its place
+	movs	r2, #0				@ index
+3:	ldrb	r3, [r7, r2]			@ keep the transfer's path for its later chunks
+	strb	r3, [r1, r2]			@ behind the file object
+	adds	r2, #1				@ next byte
+	cmp	r3, #0				@ the zero copied?
+	bne	3b				@ no
 	bl	storage_lock
-	ldr	r0, [r4, #V_WOBJ]
+	ldr	r0, [sp, #4]			@ the private object
 	mov	r1, r7
 	movs	r2, #10				@ write, create / truncate
 	bl	file_open
-	mov	r7, r0
+	mov	r7, r0				@ r7 = result of the open
+	cbnz	r7, 8f				@ failed: nothing to publish
+	ldr	r0, [sp, #4]			@ the open file
+	str	r0, [r4, #V_WOBJ]		@ published before the lock is released
 	bl	storage_unlock
-	cbz	r7, 5f
-	bl	write_free
+	b	5f
+8:	bl	storage_unlock			@ open error
+	ldr	r0, [sp, #4]			@ the private object
+	bl	free_units_of_32_bytes		@ given back
 	b	95f
 4:	ldr	r1, [r4, #V_WOBJ]		@ continuation
 	cmp	r1, #0
 	beq	91f
+	ldr	r0, [r5, #4]			@ this chunk's total
+	ldr	r1, [r4, #V_WTOT]		@ the open transfer's total
+	cmp	r0, r1				@ the same transfer?
+	bne	91f				@ no: nothing of it is open
+	ldr	r1, [r4, #V_WOBJ]		@ the open file object
+	movw	r0, #FWOBJ_PATH			@ offset of the kept path
+	add	r1, r1, r0			@ the open transfer's path
+	mov	r0, r7				@ this chunk's path
+	bl	str_equal			@ the same file?
+	cmp	r0, #0				@ different?
+	beq	91f				@ yes: nothing is written
+	ldr	r0, [r5, #0]			@ this chunk's offset
 	ldr	r1, [r4, #V_WPOS]
 	cmp	r0, r1
 	bne	92f
-5:	ldr	r0, [r4, #V_WPOS]
-	add	r0, r0, r6
-	ldr	r1, [r4, #V_WTOT]
-	cmp	r0, r1
+5:	ldr	r0, [r4, #V_WTOT]
+	ldr	r1, [r4, #V_WPOS]
+	subs	r0, r0, r1			@ what remains of the total
+	cmp	r6, r0				@ a longer chunk? (no sum that could wrap)
 	bhi	92f
 	cbz	r6, 6f
 	bl	storage_lock
@@ -2332,14 +2967,22 @@ meter_log_byte:
 @ events_tick - while DTR is set: key codes from the ring (KEY_PRESSED 0x90), a change of the UI
 @ page (PAGE_CHANGED 0x91, page without the low-battery bit), the low-battery state (bit 7 of the
 @ page byte, set by the battery handler below level 6: BATTERY_LOW 0x92 with the level, once per
-@ state). Without DTR the page and battery state are followed silently and keys are not recorded.
+@ state). Without DTR the page and battery state are followed silently and keys are not recorded (keys
+@ already in the ring are consumed without a frame). Every event belongs to the session read with it
+@ (V_ESESS, send_frame); a key is taken from the ring with interrupts off, so session_end cannot fall
+@ between the look, the new tail and that session.
 	.global	events_tick
 	.thumb_func
 events_tick:
 	push	{r4, r5, r6, lr}
 	ldr	r4, =V
+	cpsid	i				@ DTR and session of one moment
 	ldrb	r6, [r4, #V_DTR]
-1:	ldrb	r0, [r4, #V_EVKT]		@ keys
+	ldr	r0, [r4, #V_SESS]		@ the session now
+	str	r0, [r4, #V_ESESS]		@ page and battery events belong to it
+	cpsie	i				@ interrupts on again
+1:	cpsid	i				@ no session end while a key is taken
+	ldrb	r0, [r4, #V_EVKT]		@ keys
 	ldrb	r1, [r4, #V_EVKH]
 	cmp	r0, r1
 	beq	2f
@@ -2348,10 +2991,19 @@ events_tick:
 	adds	r0, #1
 	and	r0, r0, #7
 	strb	r0, [r4, #V_EVKT]
+	ldr	r0, [r4, #V_SESS]		@ the key's session (session_end empties the ring)
+	str	r0, [r4, #V_ESESS]		@ its event goes to no other
+	ldrh	r0, [r4, #V_DTREP]		@ the DTR epoch the key is taken in
+	strh	r0, [r4, #V_KEYEP]		@ send_frame publishes it in this epoch only
+	ldrb	r2, [r4, #V_DTR]		@ is the port open now?
+	cpsie	i				@ interrupts on again
+	cmp	r2, #0				@ closed
+	beq	1b				@ then the key is dropped
 	movs	r0, #0x90
 	bl	send_event
 	b	1b
-2:	ldr	r0, =UI_PAGE
+2:	cpsie	i				@ the ring is empty: interrupts on again
+	ldr	r0, =UI_PAGE
 	ldrb	r5, [r0]
 	and	r0, r5, #0x7F
 	ldrb	r1, [r4, #V_LPAGE]
@@ -2387,7 +3039,7 @@ events_tick:
 @ - Page 1 entered (r1 != 1: boot, menu, key 17 or any other path) with a saved function (FSAVE
 @   1..13) -> RST := 1, TRIES := 0.
 @ - RST = 1 and every gate open: page byte == 1 (not low battery), DMM_DETECT >> 4 != 0xB, bytes
-@   0x20001024, 0x20000127, 0x20000128, 0x2000012B == 0 and 0x20000F08 not 1 / 0xFF (the key task
+@   0x20001024 == 0, adjust_busy == 0 and 0x20000F08 not 1 / 0xFF (the key task
 @   drops codes otherwise, keys_26.s fn_08040008) -> RST := 2, RST_MS := 0, RESTORE_CODE posted to
 @   the key queue without waiting; a failed post -> RST := 1. RST is written before the post, so the
 @   key task never sees the code with RST != 2.
@@ -2396,12 +3048,19 @@ events_tick:
 @ - Trend page open (V4_TR_ON): LMODE and RST are left as they are, no entry; the RST gates take
 @   page byte 8, and when the trend switched the meter link on (V4_TR_LINK) a received frame
 @   (V4_TR_SEEN) too. Back on page 1 from a trend opened there (r1 = 8) is not an entry.
+@ - Meter box on (meterbox.s, meterbox_track): LINK_CODE is posted when the link does not fit the
+@   page; on the scope page and its menu RST is kept and the RST gates take that page byte; while the
+@   page byte is borrowed nothing is done. The RST gates also wait (meterbox_settled) after the link
+@   was switched on by meter_link_sync.
 	.thumb_func
 	.type	meter_track, %function
 meter_track:
 	push	{r0, r1, r2, r3, r4, r5, r6, lr}
 	sub	sp, #8				@ queue item
+	bl	meterbox_track			@ meterbox.s: link follows the page with the box (r3)
 	ldr	r4, =V2
+	cmp	r3, #1				@ page byte borrowed by the key task?
+	beq	9f				@ nothing this tick
 	ldr	r2, =V4
 	ldrb	r2, [r2, #V4_TR_ON]
 	cmp	r2, #0
@@ -2414,6 +3073,8 @@ meter_track:
 	itt	eq
 	moveq	r2, #2
 	strbeq	r2, [r4, #V2_LMODE]
+	cmp	r3, #2				@ scope page or menu with the meter box on?
+	beq	2f				@ the meter runs: its restore state is kept
 	cmp	r0, #1
 	beq	1f
 	movs	r2, #0				@ not the meter page
@@ -2459,8 +3120,9 @@ meter_track:
 	ldrb	r0, [r0]
 	cmp	r0, #8
 	beq	41f
-	cmp	r0, #1
-	bne	9f
+	bl	meterbox_page			@ the meter page, or the scope with the box
+	cmp	r0, #0
+	beq	9f
 	b	42f
 41:	ldr	r0, =V4
 	ldrb	r1, [r0, #V4_TR_LINK]
@@ -2468,7 +3130,10 @@ meter_track:
 	ldrb	r1, [r0, #V4_TR_SEEN]
 	cmp	r1, #0
 	beq	9f
-42:	ldr	r0, =DMM_DETECT
+42:	bl	meterbox_settled		@ a link just switched on: wait for a frame and 1.5 s
+	cmp	r0, #0
+	beq	9f
+	ldr	r0, =DMM_DETECT
 	ldrb	r0, [r0]
 	lsrs	r0, r0, #4
 	cmp	r0, #0xB
@@ -2477,13 +3142,9 @@ meter_track:
 	ldrb	r0, [r0]
 	cmp	r0, #0
 	bne	9f
-	ldr	r0, =0x20000127			@ autoset / auto-correction bytes 0x127, 0x128, 0x12B
-	ldrb	r1, [r0, #0]
-	ldrb	r2, [r0, #1]
-	orrs	r1, r2
-	ldrb	r2, [r0, #4]
-	orrs	r1, r2
-	bne	9f
+	bl	adjust_busy			@ storage.s: 0x20000127 / 128 / 12B or the latch V2_ADJ, as the
+	cmp	r0, #0				@ key task's gate reads them
+	bne	9f				@ it would drop the code: no post, no try spent
 	ldr	r0, =0x20000F08			@ screenshot being saved
 	ldrb	r0, [r0]
 	cmp	r0, #1
@@ -2521,10 +3182,10 @@ send_event:
 
 	.ltorg
 
-	.if	JOB_STACK_TOP - (LOCK_VARS + 8) < 744		@ deepest use measured: 588 bytes (NOTES.md)
-	.error	"job stack below 744 bytes"
+	.if	JOB_STACK_TOP - JOB_STACK_LOW < 1024		@ bound per job: tests/test_stack_depth.py
+	.error	"job stack below 1024 bytes"
 	.endif
-	.if	JOB_STACK_TOP > FAULT_ADDR
-	.error	"job stack overlaps the fault record"
+	.if	JOB_STACK_TOP > SHOT_LIST			@ the reserved variables start there
+	.error	"job stack overlaps the reserved variables"
 	.endif
 

@@ -957,9 +957,11 @@ fn_08029d40:
 	ldr.w	r0, [r1, #0xe5c]
 	movw	r4, #0x1400
 	movt	r4, #0x4000
-	cbz	r0, .L08029dd6
+	cmp	r0, #0
+	beq	.L08029dd6
 	ldrb.w	r1, [r1, #0xe58]
-	cbz	r1, .L08029dd6
+	cmp	r1, #0
+	beq	.L08029dd6
 	movs	r1, #0xc8
 	mul	r5, r0, r1
 	movs	r0, #0x0
@@ -988,7 +990,7 @@ fn_08029d40:
 	str	r0, [r4, #0x2c]
 	vadd.f32	s0, s0, s2
 	vcvt.u32.f32	s0, s0
-	vstr	s0, [r4, #0x28]
+	bl	tool_psc_store		@ tools.s: prescaler; above 16 bits (1 Hz) halved, period 40
 	ldr	r0, [r4, #0x14]
 	orr.w	r0, r0, #0x1
 	str	r0, [r4, #0x14]

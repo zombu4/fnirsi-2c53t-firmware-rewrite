@@ -1145,6 +1145,12 @@ wave_delete:
 	ldrb	r0, [r4, #V4_WV_ASK]
 	cmp	r0, #WV_ASK_BUSY
 	bne	99f
+	bl	tool_gen_owned			@ tools.s: the open tool drives the generator?
+	cbz	r0, .Lwv_free
+	movs	r0, #0				@ yes: the question is dropped, no file is touched
+	strb	r0, [r4, #V4_WV_ASK]
+	b	99f
+.Lwv_free:
 	movs	r9, #WV_MSG_NOMEM		@ r9 = message
 	movs	r6, #0				@ r6 = path
 	movw	r0, #0x102C

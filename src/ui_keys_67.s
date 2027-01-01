@@ -1143,6 +1143,8 @@ fn_0800d954:
 	cmp r0, #0
 	bne.n .L0800da3a
 .L0800d996:
+	bl adj_begin			@ storage.s: Z set, the adjustment latch is taken
+	bne.w .L0800df20		@ another one unfinished or a save admitted: nothing starts
 	ldrb.w r0, [r9, #0x14]
 	movw r4, #0x1410
 	movw r6, #0x1014

@@ -29,7 +29,7 @@
 @ (panel 2) (77/78 when the bit is clear), labels "X1-X2" and "Y1-Y2"; then the third entry
 @ "Track" (cursor_track_panel, src/cursor_track.s).
 @
-@ case 8: the "Decode" submenu (servo_panel, src/servo.s).
+@ case 8: the "Tools" submenu (tools_panel, src/tools.s).
 @
 @ case 2: image at (0x72,0x1b): 82.jpg if [0x20001061]==0, else 86.jpg (84.jpg when
 @ [0x20001063]&0xf==0) (V1.2.0 drew 81 / 85 / 83 for language byte 1). Boxes 08020ce8(x,y,0x36,0x12,0x2965,colour) with colour = halfword at
@@ -119,7 +119,7 @@ draw_panels_by_selector_20001062:
 	.short	(.L080138ae - .L08013358)/2
 	.short	(.L080138f2 - .L08013358)/2
 .L_panel_decode:
-	bl	servo_panel
+	bl	tools_panel
 	b.w	.L080156de
 .L08013368:
 	movw	r9, #0x8350

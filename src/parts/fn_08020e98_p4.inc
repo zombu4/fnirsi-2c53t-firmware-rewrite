@@ -149,7 +149,16 @@
 	mov.w	r2, #0xffffffff
 	strb.w	r6, [sp, #0x5e]
 	bl	queue_send_timeout
-	b.n	.L0802408a
+	@ the finishing pass only: its own copy of the two channel-output calls, then the latch
+	mov	r6, r9				@ r6 = 0x200000f8, as at .L0802408a
+	ldrb.w	r0, [r6, #0x30]			@ byte 0x20000128
+	and.w	r0, r0, #0xf			@ its low nibble
+	bl	fn_080088a4			@ first channel-output update
+	ldrb.w	r0, [r6, #0x30]			@ the byte again
+	and.w	r0, r0, #0xf			@ its low nibble
+	bl	fn_08008a58			@ second channel-output update
+	bl	adj_end				@ storage.s: auto-correction's last hardware call is done
+	b.w	.L080240a4			@ the rest of the pass
 .L0802403e:
 	add.w	r1, r9, r0, lsl #1
 	add.w	r0, r1, #0x328
@@ -316,6 +325,7 @@
 	strb.w	r0, [r10, #0x353]
 	movs	r0, #0
 	strb.w	r0, [r10, #0x33]
+	bl	adj_end		@ storage.s: the zero measurement has written both offset bytes
 .L0802422e:
 	ldrb.w	r0, [r10, #0x2e]
 	cbz	r0, .L08024254

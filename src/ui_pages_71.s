@@ -1345,7 +1345,7 @@ fn_08012d84:
 @ (H+0x3c when D == 5). After each image the text is drawn with
 @ 0800f154(0x18, y, 0x4c, 0x24, text, 0x20001114, 0xffff, 0) with the text
 @ = word H + row - 1 of the English item table d_0804c804 (rows 1..6).
-@ The ninth item, Decode (index 8, this rewrite), can only be the sixth row (H == 3): it has no
+@ The ninth item, Tools (index 8, this rewrite), can only be the sixth row (H == 3): it has no
 @ picture pair, so 89.jpg is drawn there when D == 5 and nothing otherwise, and its text is
 @ t_decode (the table stays at 8 words, so the fixed rodata does not shift).
 @ ----------------------------------------------------------------------------

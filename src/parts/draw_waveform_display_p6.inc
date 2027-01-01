@@ -905,7 +905,7 @@
 	adds	r6, #1
 	b.n	.L0801bea4
 .L0801bf8a:
-	bl	decode_line			@ the decoder's lines while one is on (decode.s, servo.s); keeps r4..r11
+	bl	scope_overlays			@ decoder lines, then the meter box (meterbox.s); keeps r4..r11
 	ldrh.w	r1, [r9, #0x2a]
 	ldrb.w	r0, [r9, #0x34]
 	cmp	r1, #0

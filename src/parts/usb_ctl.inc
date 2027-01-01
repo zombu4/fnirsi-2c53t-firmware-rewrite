@@ -20,7 +20,7 @@
 	.equ	TICKS,		0x200062D4
 
 	.equ	MAX_PAYLOAD,	512
-	.equ	STATE_LEN,	49		@ STATE record (PROTOCOL.md 4.6)
+	.equ	STATE_LEN,	50		@ STATE record (PROTOCOL.md 4.6)
 	.equ	STATE_BUF,	(STATE_LEN + 7) & ~7	@ stack copy (stream_tick): 8-byte multiple, keeps sp aligned
 	.equ	PROTO_VERSION,	1
 	.equ	CAPS,		0x00FFFFFF	@ bits: 0 STATE, 1 STREAM, 2 PAGE, 3 KEY, 4 GEN_SET, 5 CAL_READ,
@@ -89,12 +89,34 @@
 	.equ	V_RPOS,		0x84		@ its position
 	.equ	V_MLBUF,	0x88		@ METER_LOG buffer (0 = not recording; src/usb_remote.s)
 	.equ	V_MLCNT,	0x8C		@ bytes recorded in it
-	.equ	V_END,		0x90
+	.equ	V_SESS,		0x90		@ word: CDC session generation, counted up (interrupt) per session end
+	.equ	V_RSESS,	0x94		@ word: V_SESS when the request being handled was admitted (parse_rx)
+	.equ	V_STSESS,	0x98		@ word: V_RSESS of the request that started the stream (cmd_stream)
+	.equ	V_ESESS,	0x9C		@ word: V_SESS the next event belongs to (events_tick)
+	.equ	V_STALL,	0xA0		@ halfword: tx tail + 1 when a wait for room gave up, 0 = none
+	.equ	V_DTREP,	0xA2		@ halfword: DTR epoch, counted up (interrupt) when DTR goes from 0 to 1
+	.equ	V_KEYEP,	0xA4		@ halfword: V_DTREP when events_tick took the key it is sending
+	.equ	V_END,		0xA8		@ 8-byte multiple: LOCK_VARS follows
+	.equ	TX_WAIT_TICKS,	200		@ send_frame: longest wait (ms) for room in the tx ring
+	.equ	CURRENT_TASK,	0x200061E0	@ kernel: current task record
 
 	.equ	REMOTE_CODE,	0x80		@ queue code that runs the posted job in the key or display task
-	.equ	RESTORE_CODE,	0x81		@ key queue code: meter_restore (saved meter function, usb_remote.s)
+	.equ	REARM_CODE,	0x83		@ key queue code: arm a rejected Single shot again (trigger2.s)
+	.equ	TOOLJOB_CODE,	0x84		@ key queue code: the scope change a tool asked for (sweep.s)
+	.equ	LINK_CODE,	0x82		@ key queue code: meter link follows the page (meterbox.s)
+	.equ	RESTORE_CODE,0x81		@ key queue code: meter_restore (saved meter function, usb_remote.s)
+	.equ	POWEROFF_CODE,	0x87		@ key queue code: a timer's power-off, runs as key 1 past the
+						@ key task's busy gates (storage.s power_off_request)
+	.equ	KEYIN_CODE,	0x88		@ key queue code: run the key the usb task left in V2_UKEY (KEY, PAGE,
+						@ DRIVE 0), under the key task's gates like a physical key
+	.equ	ST_UNFINISHED,	9		@ answer status: the key was taken, its handler has not returned in time
 	.equ	LOCK_VARS,	V + V_END	@ 8 bytes: storage lock owner, count (src/storage.s)
-	.equ	JOB_STACK_TOP,	0x20037FB0	@ private stack of the jobs, down to LOCK_VARS + 8 (744 bytes;
-						@ deepest use measured 588 bytes, 2026-11-18, NOTES.md); above
-						@ it the fault record FAULT_ADDR (48 bytes, src/fault.s) up to
-						@ REQ_ADDR 0x20037FE0 (common/layout.inc), nothing unused
+	.equ	KEY_DEADLINE,	LOCK_VARS + 8	@ word, TICKS value: the end of the bound of the handed-over key that
+						@ runs now. post_key (usb_ctl.s) writes it before the key is published
+						@ (end of the time to take it), the key task on taking the key
+						@ (end of the time for its handler)
+	.equ	JOB_STACK_TOP,	0x20033DC0	@ private stack of the jobs, down to JOB_STACK_LOW: 1024 bytes in
+	.equ	JOB_STACK_LOW,	0x200339C0	@ units the allocator never hands out (parts/reserved_ram.inc);
+						@ tests/test_stack_depth.py bounds every posted job against it.
+						@ LOCK_VARS + 12 up to the fault record FAULT_ADDR (0x20037FB0,
+						@ common/layout.inc) is not used

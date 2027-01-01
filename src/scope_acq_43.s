@@ -264,7 +264,7 @@ fn_08020e98:
 	bne.n .L08020f0a
 	movs r0, #2
 	strb.w r0, [r10, #0xdb0]
-	bl find_level_crossing
+	bl qual_find		@ a ring read finished after STOP: software trigger (trigger2.s), else find_level_crossing
 	bl compute_channel_measurements
 	ldrb.w r0, [r10, #0xdb0]
 .L08020f0a:
@@ -665,6 +665,7 @@ fn_08020e98:
 	bl fn_08025aac
 	bl compute_channel_measurements
 .L080213a2:
+	bl zoom_acquired		@ zoom.s: the zoom view's copy, with this capture's spectrum
 	ldrb.w r0, [r10, #0x2f]	@ byte 0x20000127: switch 0..3
 	cmp r0, #3
 	bhi.w .L08021ee0
@@ -908,8 +909,12 @@ fn_08020e98:
 	movt r0, #0x12d
 	str.w r0, [r10, #0xdb4]	@ word 0x20000eac = 0x012d0000
 	bl decode_single	@ fn_080242ec, then the bus decoder on the Single capture (decode.s)
-	movs r0, #0
-	strb.w r0, [r10, #0x2e]	@ clear A
+	bl qual_single_rejected	@ clears A; 1 = this shot does not qualify (trigger2.s)
+	cbz r0, 1f		@ a shot that stands
+	bl qual_rearm_post	@ rejected: the key task arms again
+	b.n .L08021642		@ no completion draw for a rejected shot
+	nop			@ keeps the literal words below word aligned
+1:
 	movw r0, #0x2d6c
 	movt r0, #0x2000
 	movs r1, #2
@@ -917,7 +922,7 @@ fn_08020e98:
 	strb.w r1, [sp, #0x59]
 	add.w r1, sp, #0x59
 	mov.w r2, #0xffffffff
-	bl queue_send_timeout
+	bl tool_single_post	@ queue_send_timeout, nothing while a tool page is shown (uartsend.s)
 	bl fn_0803b078
 .L08021642:
 	bl compute_channel_measurements

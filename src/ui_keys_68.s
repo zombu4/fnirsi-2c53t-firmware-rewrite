@@ -52,6 +52,10 @@ fn_0800df58:
 	cmp r0, #2
 	it ne
 	popne.w {r4, r5, r6, r7, r8, r9, r10, pc}
+	bl adj_begin			@ storage.s: Z set, the adjustment latch is taken
+	it ne				@ another one unfinished or a save admitted
+	popne.w {r4, r5, r6, r7, r8, r9, r10, pc}	@ nothing starts
+	nop				@ the literals below stay word aligned
 	ldrb r1, [r6, #0x14]
 	movw r5, #0x1414
 	movw r9, #0x1010
@@ -546,6 +550,9 @@ fn_0800e3e4:
 	strb.w r0, [r4, #0xe1a]
 	b.n .L0800e4b4
 .L0800e41a:
+	bl tools_box		@ meterbox.s: with the meter box on the meter keeps running
+	cmp r0, #0
+	bne .L0800e4b4		@ skip the meter-off block
 	movw r0, #0x440c
 	movt r0, #0x4000
 	ldr r1, [r0, #0x0]

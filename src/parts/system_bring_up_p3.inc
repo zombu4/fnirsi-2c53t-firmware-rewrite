@@ -217,8 +217,8 @@
 	movt	r7, #0x2000
 	movt	r0, #:upper16:fn_0803da50
 	adr.w	r1, .L0802db4c
-	mov.w	r2, #0x180
-	movs	r3, #1
+	mov.w	r2, #0x12C		@ words, 1200 bytes (V1.2.0: 0x180): the display task is 916 deep (saving
+	movs	r3, #1			@ the screen redraws the scope page); 336 bytes go to the usb task's stack
 	str	r7, [sp]
 	bl	fn_080426a0
 	movw	r7, #0x2d94
@@ -226,8 +226,8 @@
 	movt	r7, #0x2000
 	movt	r0, #:upper16:fn_08040008
 	adr.w	r1, .L0802db54
-	movs	r2, #0xC0		@ words (V1.2.0: 0x80; leaving the trend page runs key 15's handler
-	movs	r3, #4			@ below three more frames, tests/test_stack_depth.py)
+	movs	r2, #0xDA		@ words, 872 bytes (V1.2.0: 0x80; opening or leaving a tool page runs key
+	movs	r3, #4			@ 15's handler below more frames, tests/test_stack_depth.py)
 	str	r7, [sp]
 	bl	fn_080426a0
 	movw	r7, #0x2d98
@@ -235,7 +235,7 @@
 	movt	r7, #0x2000
 	movt	r0, #:upper16:fn_0804009c
 	adr.w	r1, .L0802db58
-	mov.w	r2, #0x100
+	mov.w	r2, #0xFC		@ words, 1008 bytes (V1.2.0: 0x100): the osc task is 632 deep
 	movs	r3, #2
 	str	r7, [sp]
 	bl	fn_080426a0
@@ -244,7 +244,7 @@
 	movt	r7, #0x2000
 	movt	r0, #:upper16:fn_0803e454
 	adr.w	r1, .L0802db5c
-	movs	r2, #0x80
+	movs	r2, #0xA8		@ words, 672 bytes (V1.2.0: 0x80): 392 deep plus a task switch
 	movs	r3, #3
 	str	r7, [sp]
 	bl	fn_080426a0
@@ -253,7 +253,7 @@
 	movt	r7, #0x2000
 	movt	r0, #:upper16:fn_0803e3f4
 	adr.w	r1, .L0802db64
-	movs	r2, #0x40
+	movs	r2, #0x68		@ words, 416 bytes (V1.2.0: 0x40): 132 deep plus a task switch
 	movs	r3, #2
 	str	r7, [sp]
 	bl	fn_080426a0
@@ -262,7 +262,7 @@
 	movt	r7, #0x2000
 	movt	r0, #:upper16:fn_0803dac0
 	adr.w	r1, .L0802db6c
-	movs	r2, #0x80
+	movs	r2, #0xA4		@ words, 656 bytes (V1.2.0: 0x80): 376 deep plus a task switch
 	movs	r3, #3
 	str	r7, [sp]
 	bl	fn_080426a0

@@ -37,8 +37,8 @@
 
 	.include "common/layout.inc"
 	.include "src/parts/usb_ctl.inc"
+	.include "src/parts/reserved_ram.inc"	@ V2: the adjustment latch and the admitted save
 
-	.equ	CURRENT_TASK,	0x200061E0	@ kernel: current task record
 	.equ	VOLUMES,	0x20005FCC	@ volume object per drive digit 0..3 (0 = none)
 	.equ	MSC_AREA_FLAG,	0x20001066	@ 0: the host sees drive 2:, else drive 3: (usb_82.s)
 	.equ	USB_CFG,	0x40005C60	@ bit 1: D+ pull-up off
@@ -276,8 +276,10 @@ storage_quiesce:
 
 @ power_off_request - the timer callbacks' power-off (auto shutdown fn_080406c8, low battery
 @ fn_08009c78, keys_26.s): they run in the timer task, at the tick wrap with the scheduler suspended
-@ (kernel_23.s timer_process_wrap), where waiting for the storage lock would halt. They post key code
-@ 1 (power off, fn_08009fe0) to the key queue without waiting and return; the key task powers off.
+@ (kernel_23.s timer_process_wrap), where waiting for the storage lock would halt. They post
+@ POWEROFF_CODE to the key queue without waiting and return. The key task (fn_08040008) lets this code
+@ past its busy gates (an adjustment running, pop-ups), which hold the power key itself, and
+@ key_task_dispatch runs it as key 1 (power off, fn_08009fe0).
 @ A full queue loses the request: the callbacks repeat it at their next run (the counters stay past
 @ their limits).
 	.global	power_off_request
@@ -285,7 +287,7 @@ storage_quiesce:
 	.type	power_off_request, %function
 power_off_request:
 	push	{r0, lr}
-	movs	r0, #1
+	movs	r0, #POWEROFF_CODE		@ the timer's request, not the power key
 	str	r0, [sp]
 	ldr	r0, =KEY_QUEUE
 	ldr	r0, [r0]
@@ -294,17 +296,87 @@ power_off_request:
 	bl	queue_send_timeout
 	pop	{r0, pc}
 
+@ adjust_busy - r0 non-zero while an adjustment rewrites the calibration tables and the scope settings:
+@ autoset (byte 0x20000127), auto-correction (0x20000128) or the zero measurement of the sample
+@ offsets (0x2000012B, scope_acq_43.s), and the latch V2_ADJ: autoset and auto-correction clear their
+@ byte before they write their last settings. Leaf; changes r0..r2 and the flags.
+	.global	adjust_busy			@ also usb_remote.s, usb_ctl.s, keys_26.s (the key task's gate)
+	.thumb_func
+	.type	adjust_busy, %function
+adjust_busy:
+	ldr	r1, =0x20000127			@ the three flags from here
+	ldrb	r0, [r1, #0]			@ autoset
+	ldrb	r2, [r1, #1]			@ auto-correction
+	orrs	r0, r0, r2			@ either
+	ldrb	r2, [r1, #4]			@ zero measurement
+	orrs	r0, r0, r2			@ any of the three
+	ldr	r1, =V2				@ the latch's block
+	ldrb	r2, [r1, #V2_ADJ]		@ a routine still writing its settings
+	orrs	r0, r0, r2			@ or that
+	bx	lr				@ done
+
+@ adj_begin - key task, in each of the three start handlers before their first change: Z set and the latch
+@ V2_ADJ taken when the adjustment may start; Z clear and nothing changed while another adjustment has not
+@ written its last setting or a SETTINGS_SAVE is admitted (V2_SAVING). The key task is the one task that
+@ starts adjustments and admits saves. Changes the flags; keeps every register but lr.
+	.global	adj_begin			@ ui_keys_66.s, ui_keys_67.s, ui_keys_68.s
+	.thumb_func
+	.type	adj_begin, %function
+adj_begin:
+	push	{r0, r1}			@ kept
+	ldr	r0, =V2				@ the two bytes
+	ldrb	r1, [r0, #V2_ADJ]		@ an adjustment not finished
+	ldrb	r0, [r0, #V2_SAVING]		@ a save admitted
+	orrs	r1, r1, r0			@ Z set: neither
+	bne	1f				@ one of them: refused
+	ldr	r0, =V2				@ the latch's block
+	movs	r1, #1				@ taken
+	strb	r1, [r0, #V2_ADJ]		@ until adj_end
+	cmp	r0, r0				@ Z set: start
+1:	pop	{r0, r1}			@ as entered
+	bx	lr				@ Z says which
+
+@ adj_end - osc task, after the last setting an adjustment writes: the latch is released. Keeps every
+@ register but lr, and the flags.
+	.global	adj_end				@ scope_acq_42.s, fn_08020e98_p4.inc
+	.thumb_func
+	.type	adj_end, %function
+adj_end:
+	push	{r0, r1}			@ kept
+	ldr	r0, =V2				@ the latch's block
+	mov.w	r1, #0				@ released (no flags)
+	strb	r1, [r0, #V2_ADJ]		@ a power-off saves again
+	pop	{r0, r1}			@ as entered
+	bx	lr				@ done
+
 @ save_settings_to_flash - every power-off (power key, auto shutdown, low battery, SETTINGS_SAVE) ends
-@ here: storage_quiesce first, then the vendor routine (settings_53.s save_settings_to_flash_body,
-@ which turns interrupts off and does not return). r0 (the settings marker) is kept.
+@ here: storage_quiesce first, then, with interrupts off, tool_before_save (tools.s: while a tool's
+@ snapshot is held the settings in RAM read as before the tool was opened) and the vendor routine
+@ (settings_53.s save_settings_to_flash_body, which packs the settings and does not return). r0 (the
+@ settings marker) is kept.
+@ While an adjustment runs (adjust_busy, read before the wait for the flash and again with interrupts
+@ off: a timer's power-off passes the key task's gates) the tables in RAM are part old and part new, so
+@ the vendor routine is not run at all: the settings page keeps the last save, and the meter ends as the
+@ routine would (settings_saved, usb_remote.s).
 	.global	save_settings_to_flash
 	.thumb_func
 	.type	save_settings_to_flash, %function
 save_settings_to_flash:
-	push	{r4, lr}
+	push	{r0, r4, r5, lr}		@ r0 = marker
+	bl	adjust_busy			@ an adjustment running now?
+	mov	r4, r0				@ latched over the waits below
+	bl	tool_cfg_drain			@ tools.s: TOOLS.BIN first, before the lock is kept
 	bl	storage_quiesce
-	pop	{r4, lr}
+	cpsid	i				@ no task between the overlay and the packing (the body
+						@ keeps them off for the flash and ends in reset or power off)
+	bl	adjust_busy			@ or one started while this waited?
+	orrs	r4, r4, r0			@ then or now
+	bne	1f				@ yes: nothing is committed
+	bl	tool_before_save		@ the user's settings, not a tool's
+	pop	{r0, r4, r5, lr}
 	b	save_settings_to_flash_body
+1:	pop	{r0, r4, r5, lr}		@ registers as at entry
+	b	settings_saved			@ power off (or restart) without writing the page
 
 @ settings_buffer_alloc - r0 = size (0x200): alloc_units_of_32_bytes, then (when it worked) the
 @ first 0x200 bytes of the settings page 0x08006000 copied into the buffer. Returns the buffer or 0.
@@ -409,8 +481,10 @@ msc_service:
 	push	{r4, r5, r6, lr}
 	ldr	r4, =V
 	ldrh	r0, [r4, #V_MSCOUT]
-	cbz	r0, 9f
+	cmp	r0, #0				@ no event recorded?
+	beq	9f				@ then nothing to serve
 	bl	storage_lock
+.Lmsc_locked:					@ the lock is held, r4 = V (also from msc_service_try)
 	ldr	r5, =0xE000E180			@ NVIC clear-enable: IRQ 20
 	mov	r6, #0x100000
 	str	r6, [r5]
@@ -445,5 +519,91 @@ msc_service:
 	str	r6, [r5]
 	bl	storage_unlock
 9:	pop	{r4, r5, r6, pc}
+
+@ storage_try_lock - takes the lock only when it is free or held by this task: r0 = 1 taken (count + 1),
+@ r0 = 0 another task holds it (nothing changed). Never sleeps. Changes r0-r3, r12 and the flags.
+	.thumb_func
+storage_try_lock:
+	mrs	r3, primask			@ the interrupt state as entered
+	cpsid	i				@ no task switch during the look
+	ldr	r0, =storage_owner		@ the lock's words
+	ldr	r1, [r0, #0]			@ its owner
+	ldr	r2, =CURRENT_TASK		@ the kernel's current-task word
+	ldr	r2, [r2]			@ this task
+	ldr	r12, [r0, #4]			@ its count
+	cmp	r12, #0				@ free?
+	beq	1f				@ yes: take it
+	cmp	r1, r2				@ held by this task?
+	beq	1f				@ yes: count one more
+	movs	r0, #0				@ another task's: not taken
+	b	2f				@ leave it as it is
+1:	str	r2, [r0, #0]			@ owner
+	add	r12, r12, #1			@ one more
+	str	r12, [r0, #4]			@ count
+	movs	r0, #1				@ taken
+2:	msr	primask, r3			@ the interrupt state again
+	bx	lr				@ r0 says which
+
+@ msc_service_try - usb task, while post_key (usb_ctl.s) waits for the key task: msc_service without a
+@ wait for the storage lock and only within the key's bound. r0 = the key post_key published. The start of
+@ the service is one claim with interrupts off: an event is recorded, the mailbox still holds that key or
+@ UK_RUN, the tick is before KEY_DEADLINE, and the lock is free (or this task's) and taken. The claim masks
+@ the USB interrupt (IRQ 20) before interrupts go on again, so no event is added to the claimed ones; the
+@ disk handler then runs with interrupts on. A refused claim leaves the event recorded (the endpoint stays
+@ NAK) for a later pass.
+	.global	msc_service_try
+	.thumb_func
+	.type	msc_service_try, %function
+msc_service_try:
+	push	{r4, r5, r6, lr}		@ msc_service's frame: its body and its return are shared
+	mov	r5, r0				@ the key the usb task waits for
+	ldr	r4, =V				@ the control variables, as that body expects
+	mrs	r6, primask			@ the interrupt state as entered
+	cpsid	i				@ no tick, no USB interrupt, no task switch during the claim
+	ldrh	r0, [r4, #V_MSCOUT]		@ an event recorded (OUT or IN complete)?
+	cmp	r0, #0				@ any?
+	beq	8f				@ none
+	ldr	r0, =V2				@ the key mailbox's block
+	ldrb	r0, [r0, #V2_UKEY]		@ its state now
+	cmp	r0, r5				@ the key still published?
+	it	ne				@ no
+	cmpne	r0, #UK_RUN			@ or its handler running?
+	bne	8f				@ neither: nothing is waited for
+	ldr	r0, =TICKS			@ the kernel's tick count
+	ldr	r0, [r0]			@ now
+	ldr	r1, =KEY_DEADLINE		@ the word with the end of the current bound
+	ldr	r1, [r1]			@ that end
+	subs	r0, r0, r1			@ now - end (the sign holds across a wrap)
+	bpl	8f				@ passed: no new disk request
+.Lmsc_claim:					@ interrupts off, r4 = V, r6 = PRIMASK (also msc_service_now)
+	bl	storage_try_lock		@ the flash without waiting
+	cmp	r0, #0				@ taken?
+	beq	8f				@ no: another task has it
+	ldr	r0, =0xE000E180			@ NVIC clear-enable
+	mov	r1, #0x100000			@ IRQ 20, the USB interrupt
+	str	r1, [r0]			@ masked: the claimed events are the ones served
+	dsb					@ the mask is in effect
+	isb					@ before interrupts go on
+	msr	primask, r6			@ the interrupt state again
+	b	.Lmsc_locked			@ served there, which unmasks IRQ 20, releases the lock and returns
+8:	msr	primask, r6			@ not claimed: the interrupt state again
+	pop	{r4, r5, r6, pc}		@ back to post_key
+
+@ msc_service_now - usb task, while send_frame (usb_ctl.s) waits for room in the tx ring: msc_service without
+@ a wait for the storage lock, by msc_service_try's claim but bound to no key. A recorded event is served,
+@ or left recorded when another task holds the lock.
+	.global	msc_service_now
+	.thumb_func
+	.type	msc_service_now, %function
+msc_service_now:
+	push	{r4, r5, r6, lr}		@ msc_service's frame: its body and its return are shared
+	ldr	r4, =V				@ the control variables
+	mrs	r6, primask			@ the interrupt state as entered
+	cpsid	i				@ no USB interrupt, no task switch during the claim
+	ldrh	r0, [r4, #V_MSCOUT]		@ an event recorded (OUT or IN complete)?
+	cmp	r0, #0				@ any?
+	bne	.Lmsc_claim			@ yes: claim and serve it
+	msr	primask, r6			@ none: the interrupt state again
+	pop	{r4, r5, r6, pc}		@ back to the wait
 
 	.ltorg

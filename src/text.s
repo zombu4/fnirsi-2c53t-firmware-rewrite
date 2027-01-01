@@ -613,7 +613,7 @@ startup_texts:
 	.global t_track
 t_track:	.asciz "Track"
 	.global t_decode
-t_decode:	.asciz "Decode"
+t_decode:	.asciz "Tools"		@ the scope menu item (tools.s): decoders and tools
 	.global t_servo_pwm
 t_servo_pwm:	.asciz "Servo PWM"
 	.global t_servo_width

@@ -236,7 +236,7 @@ fn_0800bd60:
 	.short (.L0800c702 - .L0800bf56)/2	@ 7 Math (until V1.4.17 the fixed number 0x03d6, V1.2.0's
 						@ distance, which in the moved code landed 8 bytes past the
 						@ case and stored 7, |CH1|, for every choice: issue 1)
-	.short (.L_decode_apply - .L0800bf56)/2	@ 8 Decode: Servo PWM on / off, Trend view
+	.short (.L_decode_apply - .L0800bf56)/2	@ 8 Tools: categories and their entries (tools.s)
 .L0800bf66:
 	ldrb.w r1, [r5, #0xf6b]
 	cmp r1, #4
@@ -1439,8 +1439,8 @@ fn_0800bd60:
 	bl queue_send_timeout
 	bl fn_08025fc0
 	b.w .L0800cb1e
-.L_decode_apply:			@ Decode: the entry of the value (servo.s decode_apply)
-	bl decode_apply
+.L_decode_apply:			@ Tools: the category or entry of the value (tools.s tools_apply)
+	bl tools_apply
 	cmp r0, #0
 	bne.w .L0800cb1e		@ repaint the menu
 	b.w .L0800c5a8			@ the page changed: return
@@ -1546,7 +1546,10 @@ fn_0800cb50:
 	b.w fn_080098e0
 .L0800cc20:
 	ldrb r1, [r5, #0x14]
-	cbz r1, .L0800cc82
+	cmp r1, #0				@ no channel on?
+	beq.w .L0800cc82			@ none: nothing starts
+	bl adj_begin				@ storage.s: Z set, the adjustment latch is taken
+	bne.w .L0800cc82			@ another one unfinished or a save admitted: nothing starts
 	movw r8, #0x1414
 	movw r0, #0xc14
 	movt r8, #0x4001

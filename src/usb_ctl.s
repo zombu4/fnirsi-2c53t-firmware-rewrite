@@ -28,6 +28,7 @@
 	.include "common/layout.inc"
 
 	.include "src/parts/usb_ctl.inc"
+	.include "src/parts/reserved_ram.inc"
 
 	.section .text.usb_ctl,"ax",%progbits
 	.p2align 2
@@ -35,7 +36,7 @@
 @ ----------------------------------------------------------------------------
 @ usb_ctl_install - see the file header. Clears the RAM area, copies the hand-over block (valid when
 @ its magic matches; the block is cleared afterwards so a later reset without bootloader v2 does not
-@ show stale data), patches the two tables and creates the task (stack 0x80 words, priority 2).
+@ show stale data), patches the two tables and creates the task (stack 0xDC words, priority 2).
 @ ----------------------------------------------------------------------------
 	.global	usb_ctl_install
 	.thumb_func
@@ -74,6 +75,8 @@ usb_ctl_install:
 	str	r1, [r0, #0x18]
 	ldr	r1, =cdc_sof
 	str	r1, [r0, #0x1C]
+	ldr	r1, =cdc_bus_event		@ slot 8: bus reset voids recorded drive events
+	str	r1, [r0, #0x20]			@ into the table
 	ldr	r0, =USB_DESC_TABLE		@ descriptor getters: device, configuration, manufacturer, product
 	ldr	r1, =get_device_desc
 	str	r1, [r0, #0x00]
@@ -83,9 +86,9 @@ usb_ctl_install:
 	str	r1, [r0, #0x14]
 	ldr	r1, =get_product
 	str	r1, [r0, #0x18]
-	ldr	r0, =usb_ctl_task		@ task "usb": entry, name, 0x80 words, priority 2, handle
+	ldr	r0, =usb_ctl_task		@ task "usb": entry, name, 0xDC words, priority 2, handle
 	ldr	r1, =s_task_name
-	movs	r2, #0x80
+	movs	r2, #0xDC		@ words, 880 bytes, 872 usable (tests/test_stack_depth.py)
 	movs	r3, #2
 	add	r5, r4, #V_TASK
 	sub	sp, #8
@@ -170,16 +173,17 @@ out3_buffer:
 	strh	r1, [r0, #0x0E]
 	bx	lr
 
-@ cdc_deconfig - slot 1: not configured; endpoints 2, 3 off; MSC deconfigure in the shared case.
+@ cdc_deconfig - slot 1: the serial session is over (session_end); endpoints 2, 3 off; MSC deconfigure in
+@ the shared case.
 	.thumb_func
 cdc_deconfig:
 	push	{r4, r5, r6, lr}
 	mov	r4, r0
 	ldr	r5, =V
 	movs	r0, #0
-	strb	r0, [r5, #V_CONF]
-	strb	r0, [r5, #V_DTR]
 	strh	r0, [r5, #V_MSCOUT]		@ and V_MSCIN: no drive events without configuration
+	mov	r2, r5				@ the control variables
+	bl	session_end			@ not configured, no DTR, parser and rings emptied, new generation
 	mov	r0, r4
 	movs	r1, #0x82
 	bl	fn_08040874
@@ -229,7 +233,17 @@ cdc_class_request:
 	bne	9f
 	ldrb	r0, [r5, #2]			@ SET_CONTROL_LINE_STATE: wValue bit 0 = DTR
 	and	r0, r0, #1
+	ldrb	r1, [r6, #V_DTR]		@ DTR before this request
 	strb	r0, [r6, #V_DTR]
+	cmp	r0, r1				@ from 0 to 1: the port is opened again
+	ittt	hi				@ only then
+	ldrhhi	r1, [r6, #V_DTREP]		@ the DTR epoch
+	addhi	r1, r1, #1			@ a new one: a key taken before it is void
+	strhhi	r1, [r6, #V_DTREP]		@ kept (this handler is its one writer)
+	cmp	r0, #0				@ the port closed?
+	bne	9f				@ no: nothing more to do
+	ldrb	r0, [r6, #V_EVKH]		@ key event head
+	strb	r0, [r6, #V_EVKT]		@ pending key events are void
 	b	9f
 2:	ldr	r0, =OUT_REC0			@ SET_LINE_CODING: EP0 OUT data stage of 7 bytes into V_LINE
 	add	r1, r6, #V_LINE
@@ -289,13 +303,98 @@ cdc_class_request:
 	b	9f
 8:	ldrb	r0, [r6, #V_SHARED]
 	cbz	r0, 9f
-	movs	r0, #0				@ mass-storage reset / clear feature: pending events are void
-	strh	r0, [r6, #V_MSCOUT]
+	mov	r0, r4				@ the device
+	mov	r1, r5				@ the setup record
+	bl	msc_drop_ended			@ events of a transfer this request ends are void
 	mov	r0, r4
 	mov	r1, r5
 	bl	msc_control_request_handler
 9:	movs	r0, #0
 	pop	{r4, r5, r6, pc}
+
+@ msc_drop_ended - r0 = device, r1 = setup record of a request that goes to the mass-storage handler, before
+@ that handler runs. Drops a recorded, unserved drive event only when the handler ends its bulk transfer:
+@ the mass-storage reset (class request 0xFF: both) and CLEAR_FEATURE of a halted endpoint 1 (request 1,
+@ endpoint recipient): 0x01 = the OUT event; 0x81 = the IN event, and the OUT event too when the handler then
+@ sends a failed status and arms OUT anew (byte 1 of its state block neither 1 nor 2). Every other request
+@ (GET_MAX_LUN, GET / SET_INTERFACE, SET_FEATURE) leaves both recorded. Changes r0-r3 and the flags.
+	.thumb_func
+msc_drop_ended:
+	ldr	r2, =V				@ the control variables
+	ldrb	r3, [r1, #0]			@ request type
+	tst	r3, #0x60			@ a standard request?
+	bne	3f				@ no
+	ldrb	r3, [r1, #1]			@ request
+	cmp	r3, #1				@ CLEAR_FEATURE?
+	bne	9f				@ no: nothing ends
+	ldrb	r3, [r1, #0]			@ request type again
+	and	r3, r3, #0x1F			@ recipient
+	cmp	r3, #2				@ an endpoint?
+	bne	9f				@ no
+	ldrb	r3, [r1, #4]			@ endpoint address
+	cmp	r3, #0x01			@ bulk OUT?
+	beq	2f				@ yes: its packet is void
+	cmp	r3, #0x81			@ bulk IN?
+	bne	9f				@ neither
+	movs	r3, #0				@ none
+	strb	r3, [r2, #V_MSCIN]		@ the IN completion is void
+	ldr	r3, [r0, #4]			@ the driver's table pointer
+	ldr	r3, [r3, #0x24]			@ the mass-storage state block
+	ldrb	r3, [r3, #1]			@ its stall byte
+	subs	r3, #1				@ 1 or 2 give 0 or 1
+	cmp	r3, #1				@ either of them?
+	bls	9f				@ yes: OUT is not armed anew, its packet stays
+2:	movs	r3, #0				@ none
+	strb	r3, [r2, #V_MSCOUT]		@ the OUT packet is void
+	bx	lr
+3:	and	r3, r3, #0x60			@ the type bits
+	cmp	r3, #0x20			@ a class request?
+	bne	9f				@ no
+	ldrb	r3, [r1, #1]			@ request
+	cmp	r3, #0xFF			@ mass-storage reset?
+	bne	9f				@ no
+	movs	r3, #0				@ none
+	strh	r3, [r2, #V_MSCOUT]		@ V_MSCOUT and V_MSCIN: both transfers are void
+9:	bx	lr
+
+@ cdc_bus_event - slot 8 (r0 = device, r1 = event: 1 bus reset, 2 suspend, 3 resume). A bus reset sets the
+@ endpoints up anew, so recorded drive events are void and the serial session is over (session_end).
+@ Suspend and resume keep the transfers. The vendor's slot only returned 0. Changes r0, r2, r3. Returns 0.
+	.thumb_func
+cdc_bus_event:
+	cmp	r1, #1				@ bus reset?
+	bne	1f				@ no
+	ldr	r2, =V				@ the control variables
+	movs	r0, #0				@ none
+	strh	r0, [r2, #V_MSCOUT]		@ V_MSCOUT and V_MSCIN
+	b	session_end			@ the serial session is over; returns 0
+1:	movs	r0, #0				@ the slot's result
+	bx	lr
+
+@ session_end - r2 = V; interrupt context (bus reset, deconfiguration). Ends the serial session: not
+@ configured, no DTR, nothing in flight, the frame parser back to the sync search, both rings and the key
+@ event ring emptied (tail = head) and the session generation (32 bits) counted up, so that work admitted before it publishes nothing
+@ afterwards (send_frame). The task changes the indices with interrupts off (parse_rx, send_frame), so it
+@ never writes an old one back. Changes r0, r3. Returns r0 = 0.
+	.thumb_func
+session_end:
+	movs	r0, #0				@ none
+	strb	r0, [r2, #V_CONF]		@ not configured until SET_CONFIGURATION
+	strb	r0, [r2, #V_DTR]		@ the port is closed
+	strb	r0, [r2, #V_INBUSY]		@ no IN packet in flight
+	strb	r0, [r2, #V_ZLP]		@ no zero-length packet owed
+	strb	r0, [r2, #V_PSTATE]		@ a half received frame is dropped
+	ldr	r3, [r2, #V_TXH]		@ tx head
+	str	r3, [r2, #V_TXT]		@ nothing left to send
+	ldr	r3, [r2, #V_RXH]		@ rx head
+	str	r3, [r2, #V_RXT]		@ nothing left to parse
+	strh	r0, [r2, #V_STALL]		@ no given-up wait
+	ldrb	r3, [r2, #V_EVKH]		@ key event head
+	strb	r3, [r2, #V_EVKT]		@ no pending key events
+	ldr	r3, [r2, #V_SESS]		@ the generation
+	adds	r3, #1				@ a new one
+	str	r3, [r2, #V_SESS]		@ work of the old session is void
+	bx	lr
 
 @ cdc_ep0_out_done - slot 4: the EP0 OUT data stage (line coding) is in V_LINE; the driver sends the
 @ status stage. Returns 0.
@@ -509,7 +608,9 @@ parse_rx:
 	ldr	r4, =V
 	ldr	r5, =RX_RING
 	ldr	r6, =FRAME
-1:	ldr	r2, [r4, #V_RXT]
+1:	cpsie	i				@ a pending interrupt runs here, between two bytes
+	cpsid	i				@ a bus reset cannot fall between reading and moving the tail
+	ldr	r2, [r4, #V_RXT]
 	ldr	r3, [r4, #V_RXH]
 	cmp	r2, r3
 	beq	9f
@@ -555,6 +656,9 @@ parse_rx:
 	adds	r1, #2				@ body + CRC
 	cmp	r0, r1
 	blo	1b
+	ldr	r0, [r4, #V_SESS]		@ admitted with interrupts still off: this session's request
+	str	r0, [r4, #V_RSESS]		@ its answer goes to no other (send_frame)
+	cpsie	i				@ frame complete: CRC and command run with interrupts on
 	ldrh	r1, [r4, #V_FLEN]		@ CRC over length (2) + body
 	adds	r1, #2
 	mov	r0, r6
@@ -573,7 +677,8 @@ parse_rx:
 8:	movs	r0, #0
 	strb	r0, [r4, #V_PSTATE]
 	b	1b
-9:	pop	{r4, r5, r6, r7, r8, pc}
+9:	cpsie	i				@ ring empty: interrupts on again
+	pop	{r4, r5, r6, r7, r8, pc}
 
 @ crc16 - r0 = data, r1 = length; CRC-16/CCITT-FALSE (0x1021, init 0xFFFF). Clobbers r0-r3.
 	.thumb_func
@@ -599,14 +704,21 @@ crc16:
 
 @ ----------------------------------------------------------------------------
 @ send_frame - r0 = type, r1 = cmd, r2 = payload, r3 = payload length; seq: FRAME[2] for answers, the
-@ stream counter otherwise. Writes the frame into the tx ring, waiting (1 tick at a time) while the
-@ ring has no room. Task context.
+@ stream counter otherwise. Writes the frame into the tx ring and moves the head over the whole frame at
+@ the end, only while configured and while the frame's session lasts: that of the admitted request
+@ (V_RSESS: answers, screenshot strips), of the request that started the stream (V_STSESS: STATE stream,
+@ cmd 0x10) or the one events_tick took the event from (V_ESESS: events, published only with DTR set).
+@ Without room it never waits forever: a STATE stream frame is dropped at once; another frame waits (1 tick
+@ at a time) at most TX_WAIT_TICKS and is dropped, and until the tx tail moves again later ones are dropped
+@ without a wait. While the usb task waits, a recorded drive event is served between the ticks
+@ (msc_service_now, storage.s); another task's wait (a screenshot strip) runs no disk handler.
+@ Task context, interrupts enabled.
 @ ----------------------------------------------------------------------------
 	.global	send_frame
 	.thumb_func
 send_frame:
-	push	{r4, r5, r6, r7, r8, r9, r10, lr}
-	sub	sp, #8
+	push	{r4, r5, r6, r7, r8, r9, r10, r11, lr}
+	sub	sp, #12				@ header and CRC at 0..7, the session at 8, sp 8-byte aligned
 	ldr	r4, =V
 	mov	r5, r0
 	mov	r6, r1
@@ -621,7 +733,25 @@ send_frame:
 	add	r0, r9, #1
 	strb	r0, [r4, #V_SSEQ]
 1:	add	r10, r8, #8			@ frame size: sync, length 2, seq, type, cmd, payload, CRC 2
-2:	ldr	r0, [r4, #V_TXH]		@ free = tail - head - 1 (mod 1024)
+	movs	r0, #V_RSESS			@ whose session: the admitted request's
+	cmp	r5, #4				@ an event?
+	it	eq				@ yes
+	moveq	r0, #V_ESESS			@ the one events_tick took it from
+	cmp	r5, #3				@ a stream frame?
+	bne	4f				@ no
+	cmp	r6, #0x10			@ of the STATE stream?
+	it	eq				@ yes
+	moveq	r0, #V_STSESS			@ that of the STREAM request
+4:	ldr	r0, [r4, r0]			@ the generation it belongs to
+	str	r0, [sp, #8]			@ kept with the frame
+	ldr	r11, =TICKS			@ the kernel's tick count (1 ms)
+	ldr	r11, [r11]			@ now
+	add	r11, r11, #TX_WAIT_TICKS	@ the end of the longest wait
+2:	ldr	r0, [r4, #V_SESS]		@ the session now
+	ldr	r1, [sp, #8]			@ the frame's
+	cmp	r0, r1				@ still it?
+	bne	9f				@ ended: drop the frame
+	ldr	r0, [r4, #V_TXH]		@ free = tail - head - 1 (mod 1024)
 	ldr	r1, [r4, #V_TXT]
 	sub	r1, r1, r0
 	subs	r1, #1
@@ -629,11 +759,35 @@ send_frame:
 	cmp	r1, r10
 	bhs	3f
 	ldrb	r0, [r4, #V_CONF]		@ not configured: nobody reads; drop the frame
-	cbz	r0, 9f
-	movs	r0, #1
-	bl	fn_08041390
-	b	2b
-3:	add	r0, r8, #3			@ header bytes into the scratch: length, seq, type, cmd
+	cmp	r0, #0				@ configured?
+	beq	9f				@ no (farther than a cbz is allowed to reach)
+	cmp	r5, #3				@ a stream frame?
+	bne	5f				@ no
+	cmp	r6, #0x10			@ of the STATE stream?
+	beq	9f				@ periodic: dropped, the next one follows
+5:	ldr	r0, [r4, #V_TXT]		@ the tx tail
+	adds	r0, #1				@ as V_STALL records it
+	ldrh	r1, [r4, #V_STALL]		@ where a wait gave up
+	cmp	r0, r1				@ not moved since?
+	beq	9f				@ the host still does not read: drop without a wait
+	ldr	r1, =TICKS			@ the tick count
+	ldr	r1, [r1]			@ now
+	subs	r1, r1, r11			@ now - end (the sign holds across a wrap)
+	bmi	6f				@ time left
+	strh	r0, [r4, #V_STALL]		@ given up at this tail
+	b	9f				@ drop the frame
+6:	ldr	r0, =CURRENT_TASK		@ the kernel's current-task word
+	ldr	r0, [r0]			@ who waits
+	ldr	r1, [r4, #V_TASK]		@ the usb task's handle
+	cmp	r0, r1				@ the usb task on its own stack?
+	it	eq				@ yes
+	bleq	msc_service_now			@ a recorded drive event is served, never blocking
+	movs	r0, #1				@ one tick
+	bl	fn_08041390			@ sleep
+	b	2b				@ look again
+3:	movs	r0, #0				@ there is room
+	strh	r0, [r4, #V_STALL]		@ no given-up wait
+	add	r0, r8, #3			@ header bytes into the scratch: length, seq, type, cmd
 	strh	r0, [sp, #0]
 	strb	r9, [sp, #2]
 	strb	r5, [sp, #3]
@@ -645,6 +799,7 @@ send_frame:
 	mov	r2, r8
 	bl	crc16_more
 	strh	r0, [sp, #6]
+	ldr	r9, [r4, #V_TXH]		@ r9 = head while the frame is written; V_TXH still hides it
 	movs	r0, #0xA5
 	bl	tx_put
 	mov	r0, sp
@@ -656,8 +811,30 @@ send_frame:
 	add	r0, sp, #6
 	movs	r1, #2
 	bl	tx_write
-9:	add	sp, #8
-	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
+	dmb					@ the bytes are in the ring before the head shows them
+	cpsid	i				@ no bus reset between the check and the new head
+	ldrb	r0, [r4, #V_CONF]		@ configured?
+	cmp	r0, #0				@ there is no session
+	beq	8f				@ then the frame stays unpublished
+	ldr	r0, [r4, #V_SESS]		@ the session now
+	ldr	r1, [sp, #8]			@ the frame's
+	cmp	r0, r1				@ still it?
+	bne	8f				@ ended while the frame was written: unpublished
+	cmp	r5, #4				@ an event?
+	bne	7f				@ no
+	ldrb	r0, [r4, #V_DTR]		@ is the port open?
+	cmp	r0, #0				@ closed
+	beq	8f				@ then no event goes out
+	cmp	r6, #0x90			@ a key event?
+	bne	7f				@ no
+	ldrh	r0, [r4, #V_DTREP]		@ the DTR epoch now
+	ldrh	r1, [r4, #V_KEYEP]		@ the one the key was taken in
+	cmp	r0, r1				@ the same opening of the port?
+	bne	8f				@ closed and opened since: the key is not reported
+7:	str	r9, [r4, #V_TXH]		@ the pump sees the whole frame
+8:	cpsie	i				@ interrupts on again
+9:	add	sp, #12
+	pop	{r4, r5, r6, r7, r8, r9, r10, r11, pc}
 
 @ crc16_start - r0 = data, r1 = length; returns the CRC register. crc16_more - r0 = register, r1 =
 @ data, r2 = length; returns the register. Clobber r0-r3, r12.
@@ -685,17 +862,14 @@ crc16_more:
 	b	1b
 4:	pop	{r4, pc}
 
-@ tx_put - r0 = byte into the tx ring (room checked by the caller). tx_write - r0 = data, r1 = length.
+@ tx_put - r0 = byte into the tx ring at r9, the writer's head (send_frame publishes it; room checked by
+@ the caller). tx_write - r0 = data, r1 = length. Both advance r9.
 	.thumb_func
 tx_put:
-	ldr	r1, =V
-	ldr	r2, [r1, #V_TXH]
 	ldr	r3, =TX_RING
-	strb	r0, [r3, r2]
-	adds	r2, #1
-	bfc	r2, #10, #22
-	dmb
-	str	r2, [r1, #V_TXH]
+	strb	r0, [r3, r9]			@ at the writer's head
+	add	r9, r9, #1			@ next place
+	bfc	r9, #10, #22			@ around the ring
 	bx	lr
 
 	.thumb_func
@@ -803,6 +977,10 @@ cmd_table:
 	.word	cmd_scope_autocorrect
 	.byte	0x40, 0, 0, 0
 	.word	cmd_gen_set
+	.byte	0x41, 0, 0, 0
+	.word	cmd_uart_send			@ uartsend.s
+	.byte	0x42, 0, 0, 0
+	.word	cmd_uart_reply			@ uartsend.s
 	.byte	0x50, 0, 0, 0
 	.word	cmd_settings_get
 	.byte	0x51, 0, 0, 0
@@ -850,6 +1028,8 @@ cmd_table:
 	.byte	0xF6, 0, 0, 0
 	.word	cmd_text_colour
 	.byte	0xFF, 0, 0, 0
+
+	.ltorg				@ the literals of the code above: the pool at the end is out of their reach
 
 @ ----------------------------------------------------------------------------
 @ Commands. In: r4 = V, r5 = payload, r6 = payload length.
@@ -1033,6 +1213,7 @@ cmd_keep_awake:
 @ written by fn_080098e0 (misc_40.s) after every meter frame, auto mode included; 45 / 46 decode it
 @ (unit_text_unit / unit_text_exp below; 0 / 0 for 0xFF or an index above 13); 48 the prefix step
 @ 0x2000102F (power of 1000 above the function's smallest unit, meter_link_39.s).
+@ Byte 49: the tool kind of UI page 8 (parts/tools.inc TK_*), 0 while no tool page is open.
 @ ----------------------------------------------------------------------------
 	.global	build_state
 	.thumb_func
@@ -1170,6 +1351,12 @@ build_state:
 1:	ldr	r0, =TICKS			@ time (ms) at 34
 	ldr	r0, [r0]
 	str	r0, [r4, #34]
+	ldr	r0, =V4				@ tool kind at 49 (0 while no tool page is open)
+	ldrb	r1, [r0, #V4_TR_ON]		@ a tool page open?
+	cmp	r1, #0
+	it	ne
+	ldrbne	r1, [r0, #V5_KIND]		@ its kind
+	strb	r1, [r4, #49]
 	movs	r0, #STATE_LEN
 	pop	{r4, r5, r6, pc}
 
@@ -1254,6 +1441,8 @@ cmd_stream:
 	push	{r4, lr}
 	cmp	r6, #2
 	bne	9f
+	ldr	r1, [r4, #V_RSESS]		@ the session this request came in
+	str	r1, [r4, #V_STSESS]		@ the stream ends with it (stream_tick)
 	ldrh	r0, [r5]
 	str	r0, [r4, #V_STREAM]
 	ldr	r1, =TICKS
@@ -1268,7 +1457,8 @@ cmd_stream:
 	bl	answer
 	pop	{r4, pc}
 
-@ stream_tick - when a period is set, DTR is set and the tick has come: one stream frame (cmd 0x10).
+@ stream_tick - when a period is set, DTR is set and the tick has come: one stream frame (cmd 0x10). The
+@ period is cleared when the session of its STREAM request has ended.
 	.thumb_func
 stream_tick:
 	push	{r4, r5, r6, lr}
@@ -1276,7 +1466,14 @@ stream_tick:
 	ldr	r4, =V
 	ldr	r5, [r4, #V_STREAM]
 	cbz	r5, 9f
-	ldrb	r0, [r4, #V_DTR]
+	ldr	r0, [r4, #V_STSESS]		@ the stream's session
+	ldr	r1, [r4, #V_SESS]		@ the session now
+	cmp	r0, r1				@ still it?
+	beq	1f				@ yes
+	movs	r0, #0				@ ended:
+	str	r0, [r4, #V_STREAM]		@ the stream ends with it
+	b	9f
+1:	ldrb	r0, [r4, #V_DTR]
 	cbz	r0, 9f
 	ldr	r0, =TICKS
 	ldr	r0, [r0]
@@ -1295,18 +1492,86 @@ stream_tick:
 9:	add	sp, #STATE_BUF
 	pop	{r4, r5, r6, pc}
 
-@ post_key - r0 = key code; into the key queue (the key task runs it as if the key was pressed).
-@ Returns 1 when queued.
+@ post_key - r0 = key code; usb task only. The key is published in V2_UKEY and KEYIN_CODE goes into the key
+@ queue; the key task takes it past its gates (keys_26.s fn_08040008, key_task_dispatch), runs it as if
+@ the key was pressed and frees the mailbox when the handler has returned. Returns 0 then. Returns 4 when
+@ the mailbox is not free (an earlier key's code is still queued or its handler still runs), the queue is
+@ full, the key task's gates drop the code, or it has not taken the key within 500 ms: the key will not
+@ run. Returns ST_UNFINISHED when the key was taken and its handler has not returned within 500 ms of
+@ that taking. Both bounds are kernel ticks (TICKS, 1 ms), not passes of a loop, and both ends are in
+@ KEY_DEADLINE: the key task refuses a key whose time to take it has passed (key_task_dispatch,
+@ usb_remote.s) and on taking one writes the end of the handler's time. While it waits the drive is
+@ served only when the storage lock can be had at once (msc_service_try, storage.s): this task never
+@ sleeps on the lock here. The mailbox and the clock are looked at after every sleep, before any drive
+@ request is started, and again by msc_service_try in one claim with interrupts off: none is started once
+@ the bound has passed; one claimed before it passes is finished first.
 	.global	post_key
 	.thumb_func
 post_key:
-	push	{r0, lr}
-	ldr	r0, =KEY_QUEUE
-	ldr	r0, [r0]
-	mov	r1, sp
-	movs	r2, #0
-	bl	queue_send_timeout
-	pop	{r1, pc}
+	push	{r3, r4, r5, r6, r7, lr}	@ r3: room for the queue item
+	ldr	r4, =V2				@ the mailbox's block
+	ldrb	r1, [r4, #V2_UKEY]		@ free?
+	cmp	r1, #0				@ 0 = free
+	bne	8f				@ no: busy, nothing queued
+	mov	r7, r0				@ the key
+	ldr	r5, =TICKS			@ the kernel's tick count (1 ms)
+	ldr	r6, =KEY_DEADLINE		@ the word with the end of the current bound
+	ldr	r1, [r5]			@ now
+	add	r1, r1, #500			@ the key task has 500 ticks to take the key
+	str	r1, [r6]			@ published with the key, before it
+	strb	r0, [r4, #V2_UKEY]		@ published, before its code is queued
+	movs	r1, #KEYIN_CODE			@ the code
+	str	r1, [sp]			@ as the queue item
+	ldr	r0, =KEY_QUEUE			@ the key task's queue
+	ldr	r0, [r0]			@ its handle
+	mov	r1, sp				@ the item
+	movs	r2, #0				@ no wait
+	bl	queue_send_timeout		@ post
+	cmp	r0, #1				@ queued?
+	bne	6f				@ no: no code is queued, free again
+1:	movs	r0, #1				@ one tick
+	bl	fn_08041390			@ sleep
+	ldrb	r0, [r4, #V2_UKEY]		@ still published?
+	cmp	r0, r7				@ the key itself
+	bne	3f				@ no: the key task has read the code
+	ldr	r0, [r5]			@ now
+	ldr	r1, [r6]			@ the end of the time to take the key
+	subs	r0, r0, r1			@ now - end (the sign holds across a wrap)
+	bpl	2f				@ passed
+	mov	r0, r7				@ the key the claim is made for
+	bl	msc_service_try			@ the drive is served while this waits, never blocking
+	b	1b				@ wait on
+2:	cpsid	i				@ give it up unless the key task reads the code meanwhile
+	ldrb	r0, [r4, #V2_UKEY]		@ still published?
+	cmp	r0, r7				@ the key itself
+	itt	eq				@ yes
+	moveq	r1, #UK_CANCEL			@ given up: the mailbox stays taken until its code is read
+	strbeq	r1, [r4, #V2_UKEY]		@ a late code runs nothing
+	cpsie	i				@ interrupts on again
+	bne	3f				@ it was read
+	movs	r0, #4				@ busy: not run
+	pop	{r3, r4, r5, r6, r7, pc}
+3:	cmp	r0, #UK_DROP			@ did the gates drop the code?
+	beq	6f				@ yes: free, busy
+4:	ldrb	r0, [r4, #V2_UKEY]		@ freed by the key task? (read after every sleep, also the last)
+	cbz	r0, 5f				@ yes: done, r0 = 0
+	ldr	r0, [r5]			@ now
+	ldr	r1, [r6]			@ the end of the handler's time, written when the key was taken
+	subs	r0, r0, r1			@ now - end
+	bpl	7f				@ passed
+	mov	r0, r7				@ the key the claim is made for
+	bl	msc_service_try			@ the drive is served while this waits, never blocking
+	movs	r0, #1				@ one tick
+	bl	fn_08041390			@ sleep
+	b	4b				@ look again
+7:	ldrb	r0, [r4, #V2_UKEY]		@ read again after the expiry was seen: the handler may have
+	cbz	r0, 5f				@ returned between the first read and the clock: done
+	movs	r0, #ST_UNFINISHED		@ taken, still running
+5:	pop	{r3, r4, r5, r6, r7, pc}
+6:	movs	r0, #0				@ free: nothing of this key is left
+	strb	r0, [r4, #V2_UKEY]		@ mailbox
+8:	movs	r0, #4				@ busy: not run
+	pop	{r3, r4, r5, r6, r7, pc}
 
 @ KEY: code 1..23.
 	.thumb_func
@@ -1320,17 +1585,15 @@ cmd_key:
 	cmp	r0, #23
 	bhi	9f
 	bl	post_key
-	cbz	r0, 8f
-	movs	r0, #20				@ let the key task run it, then report the state
-	bl	fn_08041390
+	cmp	r0, #0				@ run, its handler returned?
+	bne	8f				@ no: that status
 	ldr	r0, =ANSWER + 1
 	bl	build_state
 	add	r1, r0, #1
 	movs	r0, #0
 	bl	answer
 	pop	{r4, pc}
-8:	movs	r0, #4				@ key queue full
-	movs	r1, #1
+8:	movs	r1, #1				@ r0 = post_key's status (4 busy, ST_UNFINISHED)
 	bl	answer
 	pop	{r4, pc}
 9:	movs	r0, #2
@@ -1396,6 +1659,25 @@ cmd_gen_set:
 	blo	9f
 	cmp	r0, #30
 	bhi	9f
+	ldr	r0, =job_gen_set		@ committed by the key task: it alone opens and
+	movs	r1, #0				@ closes tools
+	pop	{r4, r5, r6, lr}
+	b	job_then_state			@ usb_remote.s: STATE, or the job's status
+9:	movs	r0, #2
+	movs	r1, #1
+	bl	answer
+	pop	{r4, r5, r6, pc}
+
+@ job_gen_set - key task, r0 = the GEN_SET payload (checked): the ownership check and the whole commit with
+@ no tool open or close in between. Returns 0, or 4 while a tool drives the generator (nothing changed).
+	.global	job_gen_set
+	.thumb_func
+job_gen_set:
+	push	{r4, r5, r6, lr}
+	mov	r5, r0
+	bl	tool_gen_owned			@ tools.s: the open tool drives the generator?
+	cmp	r0, #0
+	bne	8f				@ yes: status 4, nothing changed
 	ldr	r4, =0x20000F50
 	ldrb	r0, [r5, #0]
 	strb	r0, [r4, #0]
@@ -1421,15 +1703,9 @@ cmd_gen_set:
 	bl	post_display
 	movs	r0, #0x19
 	bl	post_display
-1:	ldr	r0, =ANSWER + 1
-	bl	build_state
-	add	r1, r0, #1
-	movs	r0, #0
-	bl	answer
+1:	movs	r0, #0
 	pop	{r4, r5, r6, pc}
-9:	movs	r0, #2
-	movs	r1, #1
-	bl	answer
+8:	movs	r0, #4				@ the generator is in use by a tool
 	pop	{r4, r5, r6, pc}
 
 @ post_display - r0 = display code into the display queue (blocking, as the vendor code does).
@@ -1477,7 +1753,10 @@ cmd_cal_read:
 @ with the drive), 0 = back to the meter page (key 17; leaving page 7 re-enumerates without it).
 @ Calibration mode and an open trend page are ended first by the key task (drive_close_cal and
 @ drive_close_trend, usb_remote.s), which puts the key repeat mask and the scope and meter state
-@ back; when the key task does not take a job the status is 4.
+@ back; when the key task does not take a job the status is 4. Status 4 in both directions while an
+@ adjustment runs (adjust_busy, storage.s), before the page or the drive changes; page 7 is set by the key
+@ task (drive_enter, usb_remote.s), which also starts the adjustments. DRIVE 0 answers 4 also when the
+@ key task does not take key 17, and ST_UNFINISHED when its handler has not returned in time (post_key).
 	.thumb_func
 cmd_drive:
 	push	{r4, lr}
@@ -1485,24 +1764,34 @@ cmd_drive:
 	bne	9f
 	ldrb	r0, [r5]
 	cbz	r0, 1f
+	bl	adjust_busy			@ one running? (the key task would drop the jobs)
+	cmp	r0, #0				@ none?
+	bne	7f				@ one: busy, nothing changed
 	bl	drive_close_cal
 	cmp	r0, #0
 	bne	8f
 	bl	drive_close_trend
 	cmp	r0, #0
 	bne	8f
-	ldr	r0, =UI_PAGE
-	movs	r1, #7
-	strb	r1, [r0]
+	bl	drive_enter			@ page 7, unless an adjustment started meanwhile
+	cmp	r0, #0				@ entered?
+	bne	8f				@ no: that status
 	movs	r0, #0x15
 	bl	post_display
 	b	2f
-1:	ldr	r0, =UI_PAGE
+7:	movs	r0, #4				@ busy: try again when the adjustment is done
+	b	8f
+1:	bl	adjust_busy			@ one running: busy on every page (the key task would drop key 17)
+	cmp	r0, #0				@ none?
+	bne	7b				@ one: busy
+	ldr	r0, =UI_PAGE
 	ldrb	r0, [r0]
 	cmp	r0, #7
 	bne	2f
 	movs	r0, #17
 	bl	post_key
+	cmp	r0, #0				@ run, its handler returned?
+	bne	8f				@ no: that status (4: still on page 7; ST_UNFINISHED: still running)
 2:	movs	r0, #0
 8:	movs	r1, #1
 	bl	answer

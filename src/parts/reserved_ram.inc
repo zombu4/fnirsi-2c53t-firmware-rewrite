@@ -1,13 +1,17 @@
-@ reserved_ram.inc - the RAM block 0x20033DC0..0x20033FBF taken out of the allocator pool, and the
+@ reserved_ram.inc - the RAM block 0x200335C0..0x20033FBF taken out of the allocator pool, and the
 @ settings record kept in the settings page at 0x130..0x13F. Shared by every source that uses them.
 @
 @ Why the block is free: alloc_units_body (src/heap_15.s) scans the unit table only from entry
-@ 0x15CF down to entry 0, so the units 0x15D0..0x15DF are never returned: pool base 0x200083C0
-@ (word 0x20001078, ram_init.s) + 0x15D0 * 32 = 0x20033DC0, up to 0x20033FBF, directly below the
-@ unit table 0x20033FC0 (word 0x2000107C, ram_init.s). Their table entries stay 0 and every free
+@ 0x158F down to entry 0, so the units 0x1590..0x15DF are never returned: pool base 0x200083C0
+@ (word 0x20001078, ram_init.s) + 0x1590 * 32 = 0x200335C0, up to 0x20033FBF, directly below the
+@ unit table 0x20033FC0 (word 0x2000107C, ram_init.s). 0x200335C0..0x200339BF is the second region of
+@ the kernel heap (HEAP2_LOW..HEAP2_HIGH, heap_init_free_list). 0x200339C0..0x20033DBF is the stack of the USB
+@ jobs (JOB_STACK_TOP 0x20033DC0, parts/usb_ctl.inc); the variables below start at 0x20033DC0. Their table entries stay 0 and every free
 @ is bounded by `>>10 <= 0xAE`, so no free reaches them. Reset zero-fills 0x20001240..0x20036F8F
 @ (rodata.s, 0x20001240 + 0x35D50), so the whole block starts as 0.
 
+	.equ	HEAP2_LOW,	0x200335C0	@ second region of the kernel heap: 1024 bytes
+	.equ	HEAP2_HIGH,	0x200339C0	@ its end (= JOB_STACK_LOW); the heap's end marker is below it
 	.equ	SHOT_LIST,	0x20033DC0	@ 256 bytes: screenshot numbers, ascending, at most SHOT_MAX
 	.equ	SHOT_SEL,	0x20033EC0	@ 48 bytes: gallery marks, byte cursor/6, bit cursor%6
 	.equ	SHOT_MAX,	254		@ list limit: the cursor step +3 (ui_keys_64.s) wraps at 255
@@ -30,7 +34,18 @@
 	.equ	V2_CH_MAXP,	0x1C		@ longest pass in cycles (read by MEM_READ)
 	.equ	V2_CH_DEMCR,	0x20		@ DEMCR at the first pass
 	.equ	V2_CH_DWTC,	0x24		@ DWT_CTRL at the first pass
-	.equ	V2_CH_BASE,	0x28		@ word: key mask at screen-off (0x2C..0x2F unused)
+	.equ	V2_CH_BASE,	0x28		@ word: key mask at screen-off
+	.equ	V2_ADJ,		0x2C		@ 1 from the start of autoset / auto-correction / zero measurement
+						@ until the routine's last setting is written (storage.s adj_begin)
+	.equ	V2_SAVING,	0x2D		@ 1 once SETTINGS_SAVE is admitted: no adjustment starts before the
+						@ restart (usb_remote.s job_save_reserve)
+	.equ	V2_UKEY,	0x2E		@ mailbox of the key the usb task hands to the key task (KEYIN_CODE): 0 free,
+						@ 1..UK_KEYS published and not yet taken, or a UK_ state below; one queue code
+						@ is outstanding at most (usb_ctl.s post_key; 0x2F unused)
+	.equ	UK_KEYS,	23		@ highest key code
+	.equ	UK_RUN,		0x80		@ taken: the key's handler is running; the key task frees it on return
+	.equ	UK_CANCEL,	0x81		@ given up by the usb task, its queue code not yet read: the reader frees it
+	.equ	UK_DROP,	0x82		@ the key task's gates dropped the code: the waiting usb task frees it
 
 	.equ	V3,		0x20033F20	@ variables of design r3 (features F1..F4), up to 0x20033FBF:
 	.equ	V3_D_OLN,	0x00		@ F1: consecutive ".OL" diode frames (saturates at 255)
@@ -42,7 +57,9 @@
 	.equ	V3_P_LAST,	0x19		@ F2: 21 bytes, copy of 0x20001040..0x20001054 (to 0x2D)
 	.equ	V3_TRACK,	0x2E		@ F3: 1 = cursor tracking on (not saved)
 	.equ	V3_SERVO,	0x2F		@ F4: decoder on: 0 none, 1 servo PWM, 2 S.Port, 3 M-Bus,
-						@ 4 PROFIBUS CH1, 5 PROFIBUS CH1-CH2 (decode.s; not saved)
+						@ 4 PROFIBUS CH1, 5 PROFIBUS CH1-CH2, 6 UART, 7 RS-485, 8 MIDI,
+						@ 9 DMX512, 10 Modbus RTU, 11 Modbus ASCII, 12 1-Wire, 13 SWD,
+						@ 14 I3C (decode.inc D_*; not saved)
 	.equ	V3_S_OK,	0x30		@ F4: result valid: 0 none ("--"), 1 width only, 2 width and rate
 	.equ	V3_S_WID,	0x32		@ F4: halfword, pulse width in us (rounded to the spacing)
 	.equ	V3_S_RES,	0x34		@ F4: halfword, sample spacing in us
@@ -99,7 +116,10 @@
 	.equ	V4_DC_EPOCH,	0x53		@ counted at every decoder selection: older results are void
 	.equ	V4_DC_PTR,	0x54		@ word: decoder block, 0 none; taken and freed by the osc task
 	.equ	V4_DC_NOMEM,	0x58		@ 1 = the block could not be taken since the selection
-	.equ	V4_END,		0x59		@ first unused offset (the block ends at 0x60)
+	.equ	V5_KIND,	0x59		@ tool kind of UI page 8 while V4_TR_ON is 1 (parts/tools.inc TK_*)
+	.equ	V5_MENU_CAT,	0x5A		@ Tools menu category shown in the open submenu, 0 = categories
+	.equ	V5_PTR,		0x5C		@ word: tools block (src/tools.s, allocated at boot), 0 none
+	.equ	V4_END,		0x60		@ first unused offset (0x5B unused; the block ends at 0x60)
 	.equ	WV_CODE_DELETE,	49		@ display queue code: delete the asked wave files
 	.equ	WV_ASK_ONE,	1
 	.equ	WV_ASK_ALL,	2

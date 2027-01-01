@@ -5,6 +5,9 @@
 	.fpu fpv4-sp-d16
 	.thumb
 
+	.include "common/layout.inc"		@ addresses usb_ctl.inc builds on
+	.include "src/parts/usb_ctl.inc"	@ POWEROFF_CODE
+
 @ ----------------------------------------------------------------------------
 @ fn_08009c78 - periodic handler built on bit7 of 0x40011008 and the counters at
 @ 0x2000105e..0x20001060. No parameters.
@@ -557,13 +560,14 @@ fn_08009fe8:
 @ branch; else if 0x20000f08 is neither 1 nor 0xff it takes the dispatch branch;
 @ 0x20000f08 equal to 1 or 0xff skips dispatch.
 @ Dispatch: only when bytes 0x20000127, 0x20000128, 0x2000012b and 0x20001024 are
-@ all 0 it calls the function whose address is the word at 0x08046544 + code*4
+@ all 0 and the adjustment latch V2_ADJ is free (adjust_busy, storage.s) it calls the function whose address is the word at 0x08046544 + code*4
 @ (word table: element 0 at 0x08046544 is 0x00001700, handlers from 0x08046548
 @ are odd Thumb addresses 0x08009fe1, 0x0800cb51, ...; indirect call ldr.w/blx).
 @ After every received code: if byte 0x2000105a != 0 it is written to 0x40015434;
 @ then 0 is stored to 0x20001064.
 @ This firmware: the indirect call is key_task_dispatch (usb_remote.s), which runs USB remote jobs
 @ for code 0x80 and calls the same table entry for every other code (same size: bl, nop.w, nop).
+@ POWEROFF_CODE (a timer's power-off request) is dispatched before every gate above.
 @ ----------------------------------------------------------------------------
 	.section .text.fn_08040008,"ax",%progbits
 	.global fn_08040008
@@ -597,6 +601,9 @@ fn_08040008:
 	bl queue_receive_timeout
 	cmp r0, #1
 	bne.n .L08040048
+	ldrb.w r0, [sp, #7]			@ the code received
+	cmp r0, #POWEROFF_CODE			@ a timer's power-off (storage.s)?
+	beq.n .L0804_dispatch			@ yes: no gate below holds it
 	ldrb.w r0, [r7, #0xe10]
 	and.w r1, r0, #0xfe
 	cmp r1, #2
@@ -606,23 +613,27 @@ fn_08040008:
 	.byte 0x00, 0xbf	@ padding, never reached
 .L0804006c:
 	cmp r0, #1
-	beq.n .L08040038
+	beq.n .L0804_drop			@ a screenshot is being saved: the code is dropped
 	cmp r0, #0xff
-	beq.n .L08040038
+	beq.n .L0804_drop			@ the same
 .L08040074:
-	ldrb.w r0, [r7, #0x2f]
-	ldrb.w r1, [r7, #0x30]
-	ldrb.w r2, [r7, #0x33]
-	orrs r0, r1
-	ldrb.w r1, [r7, #0xf2c]
-	orrs r0, r2
-	orrs r0, r1
-	bne.n .L08040038
+	bl	adjust_busy			@ storage.s: 0x20000127 / 128 / 12B, or the latch V2_ADJ until the last setting
+	ldrb.w	r1, [r7, #0xf2c]		@ byte 0x20001024
+	orrs	r0, r1				@ either of them
+	bne.n	.L0804_drop			@ the code is dropped (a USB job is not taken: the usb task withdraws
+						@ it and answers 4; the host sends it again)
+.L0804_dispatch:				@ the code goes to its handler
 	ldrb.w r0, [sp, #7]
 	bl	key_task_dispatch	@ usb_remote.s: USB remote jobs, key events, then the same handler
 	nop.w
 	nop
 	b.n .L08040038
+.L0804_drop:					@ a gate dropped the code
+	ldrb.w	r0, [sp, #7]			@ the code received
+	cmp	r0, #KEYIN_CODE			@ a handed-over key?
+	it	eq				@ yes
+	bleq	keyin_drop			@ usb_remote.s: its mailbox learns that it will not run
+	b.n	.L08040038			@ wait for the next code
 
 @ ----------------------------------------------------------------------------
 @ fn_080400b8 - key scanner. No parameters.
@@ -1313,11 +1324,7 @@ fn_080406c8:
 	strb.w r3, [r1, #0xf70]
 	strb.w r2, [r1, #0xdb1]
 	strb.w r3, [r1, #0xdb2]
-	ldrb.w r12, [r1, #0xf68]	@ trend page (8, src/trend.s): no auto shutdown
-	and r12, r12, #0x7f
-	cmp.w r12, #8
-	it eq
-	moveq r0, #0
+	bl tool_sleep_gate	@ tools.s: no auto shutdown on the trend view or a running tool measurement
 	cbz r0, .L08040720
 	ldrh.w r2, [r1, #0xf6c]
 	cmp r0, #3

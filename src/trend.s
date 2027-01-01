@@ -8,8 +8,9 @@
 @ Owners (C15): the meter task (trend_meter), the osc task (trend_capture) and the acquisition task
 @ (trend_roll) only add to one accumulator per source, with interrupts off.  The display task
 @ (trend_display) alone allocates the block, folds the accumulators into the columns, merges, draws
-@ and frees.  The key task (trend_key, trend_enter) changes only the V4_TR_* bytes
-@ (src/parts/reserved_ram.inc), the scope and meter state, and the page byte.
+@ and frees.  The key task (trend_key, the hooks below) changes only the V4_TR_* bytes
+@ (src/parts/reserved_ram.inc), the scope and meter state, and the page byte.  The page itself is opened and
+@ closed by the tool framework (src/tools.s, kind TK_TREND).
 @
 @ Block (B_SIZE bytes from the allocator): the header below, then 3 sources x 300 columns x
 @ {f32 minimum, f32 maximum, f32 mean, u32 count} (an empty column has count 0 and is a gap).
@@ -21,6 +22,7 @@
 	.thumb
 
 	.include "src/parts/reserved_ram.inc"
+	.include "src/parts/tools.inc"
 
 	.equ	RAM_BASE,	0x200000F8
 	.equ	UI_PAGE,	0x20001060
@@ -74,7 +76,8 @@
 
 @ ----------------------------------------------------------------------------
 @ trend_key - r0 = key code (key task, from key_task_dispatch). While the trend page is open:
-@ 15 freeze / run, 7 clear and start again, 10 / 22 back to the page it was opened from; 1 (power),
+@ 15 freeze / run, 7 reset the view, on an unzoomed view clear and start again; 13 / 14 zoom out / in,
+@ 11 / 12 move, 5 other axis (view.s, over the 300 columns and the graphs' height); 10 / 22 back to the page it was opened from; 1 (power),
 @ 17, 18 and 19 leave it and then act from that page; every other key is ignored. When the page was
 @ changed some other way the trend state is put back first and the key passes.
 @ Output: r0 = 1 consumed, 0 the key goes on to its usual handler. Keeps r4..r11.
@@ -94,9 +97,13 @@ trend_key:
 	and	r0, r0, #0x7F
 	cmp	r0, #8
 	beq	1f
-	bl	trend_abandon
+	bl	tool_abandon			@ tools.s: restore, the key passes
 	b	9f
-1:	cmp	r4, #15
+1:	mov	r0, r4
+	bl	trend_view_key			@ zoom / pan keys of the view engine
+	cmp	r0, #0
+	bne	8f				@ taken
+	cmp	r4, #15
 	bne	2f
 	ldrb	r0, [r5, #V4_TR_FROZEN]
 	eor	r0, r0, #1
@@ -128,6 +135,40 @@ trend_key:
 	pop	{r4, r5, r6, pc}
 
 @ ----------------------------------------------------------------------------
+@ trend_view_key - r0 = key: the view engine on the trend's 300 columns (T_VIEW of the tools block).
+@ Output: r0 = 1 the key was a view key and is done; 0 not one, or key 7 on an unzoomed view (which then
+@ clears the recording). Keeps r4..r11.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	trend_view_key, %function
+trend_view_key:
+	push	{r4, lr}
+	mov	r4, r0				@ r4 = key
+	cmp	r4, #5				@ axis
+	beq	1f				@ a view key
+	cmp	r4, #7				@ reset
+	beq	1f				@ a view key
+	cmp	r4, #11				@ 11..14: move and zoom
+	blo	9f				@ not one
+	cmp	r4, #14				@ up to 14
+	bhi	9f				@ not one
+1:	ldr	r0, =V4 + V5_PTR		@ the tools block
+	ldr	r0, [r0]			@ read it
+	cmp	r0, #0				@ none?
+	beq	9f				@ no view
+	adds	r0, #T_VIEW			@ the view state
+	mov	r1, r4				@ key
+	mov	r2, #COLUMNS			@ items
+	bl	view_key			@ apply it
+	cmp	r0, #1				@ changed or taken?
+	bne	9f				@ key 7 at the reset state
+	bl	trend_post			@ draw now
+	movs	r0, #1				@ done
+	pop	{r4, pc}
+9:	movs	r0, #0				@ not ours
+	pop	{r4, pc}
+
+@ ----------------------------------------------------------------------------
 @ trend_post - sends TR_CODE_SYNC to the display queue (waits). Keeps r4..r11.
 @ ----------------------------------------------------------------------------
 	.global	trend_post
@@ -145,139 +186,64 @@ trend_post:
 
 @ ----------------------------------------------------------------------------
 @ trend_enter - opens the trend page (key task) from the meter page (1), the scope page or its
-@ menu (2 / 9) or the generator page (3); nothing from another page or when already open. The scope
-@ is set running with Auto trigger; from another page than the meter's the meter link is switched on
-@ (fn_0800e2f4's block; byte 0x20001024 left 0 so keys work without a frame) and the saved meter
-@ function is set up for restoring. Keeps r4..r11.
+@ menu (2 / 9) or the generator page (3); nothing from another page or when a tool is open. The
+@ framework (tool_open) does the page; the trend's own part is trend_open_hook. Keeps r4..r11.
 @ ----------------------------------------------------------------------------
 	.global	trend_enter
 	.thumb_func
 	.type	trend_enter, %function
 trend_enter:
-	push	{r4, r5, r6, lr}
-	ldr	r5, =V4
-	ldrb	r0, [r5, #V4_TR_ON]
-	cmp	r0, #0
-	bne	9f
-	ldr	r4, =UI_PAGE
-	ldrb	r6, [r4]
-	and	r6, r6, #0x7F			@ r6 = page opened from
-	movs	r0, #1
-	cmp	r6, #1
-	beq	1f
-	movs	r0, #3
-	cmp	r6, #3
-	beq	1f
-	movs	r0, #2
-	cmp	r6, #2
-	beq	1f
-	cmp	r6, #9
-	bne	9f
-1:	strb	r0, [r5, #V4_TR_ORIGIN]
-	movs	r1, #0				@ scope: the item bytes return as 0
-	movs	r2, #0
-	movs	r3, #0
-	cmp	r0, #2
-	beq	2f
-	ldrb	r1, [r4, #1]
-	ldrb	r2, [r4, #2]
-	ldrb	r3, [r4, #3]
-2:	strb	r1, [r5, #V4_TR_SUB]
-	strb	r2, [r5, #V4_TR_ITEM]
-	strb	r3, [r5, #V4_TR_VAL]
-	ldr	r0, =KEY_REPEAT
-	ldrh	r0, [r0]
-	strh	r0, [r5, #V4_TR_REPEAT]
-	movs	r0, #0
-	strb	r0, [r5, #V4_TR_SEEN]
-	strb	r0, [r5, #V4_TR_FRESH]
-	strb	r0, [r5, #V4_TR_FROZEN]
-	strb	r0, [r5, #V4_TR_CMD]
-	strb	r0, [r5, #V4_TR_LINK]
-	ldrb	r1, [r5, #V4_TR_SESSION]
-	adds	r1, #1
-	uxtb	r1, r1
-	cmp	r1, #0
-	it	eq
-	moveq	r1, #1
-	strb	r1, [r5, #V4_TR_SESSION]
-	cmp	r6, #9
-	bne	3f
-	ldr	r1, =0x2000044D			@ scope menu flag
-	strb	r0, [r1]
-3:	bl	trend_scope_force
-	ldrb	r0, [r5, #V4_TR_ORIGIN]
-	cmp	r0, #1
-	beq	4f
-	bl	trend_meter_on
-	movs	r0, #1
-	strb	r0, [r5, #V4_TR_LINK]
-4:	movs	r0, #0
-	strb	r0, [r4, #1]
-	strb	r0, [r4, #3]
-	ldr	r1, =KEY_REPEAT
-	strh	r0, [r1]
-	ldrb	r0, [r4]
-	and	r0, r0, #0x80
-	orr	r0, r0, #8
-	strb	r0, [r4]
-	movs	r0, #1
-	strb	r0, [r5, #V4_TR_ON]
-	ldrb	r0, [r5, #V4_TR_LINK]
-	cbz	r0, 5f
-	ldr	r1, =V2
-	ldrb	r0, [r1, #V2_FSAVE]
-	subs	r0, #1
-	cmp	r0, #12
-	bhi	5f				@ no saved function
-	movs	r0, #1
-	strb	r0, [r1, #V2_RST]		@ meter_track posts the restore after a first frame
-	movs	r0, #0
-	strb	r0, [r1, #V2_TRIES]
-5:	bl	send_state_message_sequence	@ page 8: TR_CODE_SYNC
-9:	pop	{r4, r5, r6, pc}
+	movs	r0, #TK_TREND			@ the trend view
+	b.w	tool_open			@ open it
 
 @ ----------------------------------------------------------------------------
-@ trend_leave - closes the trend page (key task): the display task is told to free the block, the
-@ scope state and the meter link are put back, and the page it was opened from is repainted (the
-@ scope menu returns to the scope page). Keeps r4..r11.
+@ trend_leave - closes the trend page (key task): tool_close. Keeps r4..r11.
 @ ----------------------------------------------------------------------------
 	.global	trend_leave
 	.thumb_func
 	.type	trend_leave, %function
 trend_leave:
-	push	{r4, r5, r6, lr}
-	ldr	r5, =V4
-	movs	r0, #0
-	strb	r0, [r5, #V4_TR_ON]
-	bl	trend_post
-	bl	trend_scope_restore
-	ldrb	r0, [r5, #V4_TR_LINK]
-	cbz	r0, 1f
-	bl	trend_meter_off
-	movs	r0, #0
-	strb	r0, [r5, #V4_TR_LINK]
-1:	ldr	r4, =UI_PAGE
-	ldrb	r0, [r5, #V4_TR_SUB]
-	strb	r0, [r4, #1]
-	ldrb	r0, [r5, #V4_TR_ITEM]
-	strb	r0, [r4, #2]
-	ldrb	r0, [r5, #V4_TR_VAL]
-	strb	r0, [r4, #3]
-	ldrh	r0, [r5, #V4_TR_REPEAT]
-	ldr	r1, =KEY_REPEAT
-	strh	r0, [r1]
-	ldrb	r0, [r4]
-	and	r0, r0, #0x80
-	ldrb	r1, [r5, #V4_TR_ORIGIN]
-	orrs	r0, r1
-	strb	r0, [r4]
-	bl	send_state_message_sequence
-	pop	{r4, r5, r6, pc}
+	b.w	tool_close			@ close and restore
 
 @ ----------------------------------------------------------------------------
-@ job_trend_close - key task job (drive_close_trend, before the drive is shared): trend_leave
-@ while the trend page is open. Returns 0.
+@ trend_open_hook - r0 = page the trend is opened from (tool_open, page 8 already set): the scope runs
+@ with Auto trigger; the meter link goes on when that page did not have it (meter_link_sync, which also
+@ sets up the restore of the saved meter function; V4_TR_LINK then remembers that the trend did it).
+@ Keeps r4..r11.
+@ ----------------------------------------------------------------------------
+	.global	trend_open_hook
+	.thumb_func
+	.type	trend_open_hook, %function
+trend_open_hook:
+	push	{r4, lr}			@ keep lr
+	mov	r4, r0				@ r4 = page opened from
+	ldr	r0, =V4 + V5_PTR		@ the tools block (tool_open checked it)
+	ldr	r0, [r0]			@ read it
+	adds	r0, #T_VIEW			@ the view state
+	bl	view_reset			@ whole record, whole range
+	bl	trend_scope_force		@ run with Auto
+	cmp	r4, #1				@ from the meter page?
+	beq	9f				@ the link is on already
+	movs	r0, #8				@ the tool page
+	bl	meter_link_sync			@ on, unless it is
+	cmp	r0, #1				@ switched on here?
+	bne	9f				@ no
+	ldr	r1, =V4				@ variables
+	strb	r0, [r1, #V4_TR_LINK]		@ the trend's link
+9:	pop	{r4, pc}			@ done
+
+@ ----------------------------------------------------------------------------
+@ trend_close_hook - the scope's trigger mode and run state back (tool_end). Keeps r4..r11.
+@ ----------------------------------------------------------------------------
+	.global	trend_close_hook
+	.thumb_func
+	.type	trend_close_hook, %function
+trend_close_hook:
+	b.w	trend_scope_restore		@ put back
+
+@ ----------------------------------------------------------------------------
+@ job_trend_close - key task job (drive_close_trend, before the drive is shared): closes the open
+@ tool; with the meter box on, the meter link goes off as it does on the drive page. Returns 0.
 @ ----------------------------------------------------------------------------
 	.global	job_trend_close
 	.thumb_func
@@ -286,37 +252,15 @@ job_trend_close:
 	push	{r4, lr}
 	ldr	r0, =V4
 	ldrb	r0, [r0, #V4_TR_ON]
-	cmp	r0, #0
-	beq	1f
-	bl	trend_leave
-1:	movs	r0, #0
+	cmp	r0, #0				@ a tool open?
+	beq	1f				@ no
+	bl	tool_close			@ close it
+1:	bl	tools_box			@ meter box on?
+	cbz	r0, 2f				@ no: the link is left as it is
+	movs	r0, #7				@ the drive page
+	bl	meter_link_sync			@ link off
+2:	movs	r0, #0
 	pop	{r4, pc}
-
-@ ----------------------------------------------------------------------------
-@ trend_abandon - the page changed without trend_leave: the trend ends, the scope state is put
-@ back, and the meter link the trend switched on is switched off unless the meter page shows now.
-@ Keeps r4..r11.
-@ ----------------------------------------------------------------------------
-	.thumb_func
-	.type	trend_abandon, %function
-trend_abandon:
-	push	{r4, r5, r6, lr}
-	ldr	r5, =V4
-	movs	r0, #0
-	strb	r0, [r5, #V4_TR_ON]
-	bl	trend_post
-	bl	trend_scope_restore
-	ldrb	r0, [r5, #V4_TR_LINK]
-	cbz	r0, 9f
-	movs	r0, #0
-	strb	r0, [r5, #V4_TR_LINK]
-	ldr	r0, =UI_PAGE
-	ldrb	r0, [r0]
-	and	r0, r0, #0x7F
-	cmp	r0, #1
-	beq	9f
-	bl	trend_meter_off
-9:	pop	{r4, r5, r6, pc}
 
 	.ltorg
 
@@ -327,6 +271,7 @@ trend_abandon:
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	trend_scope_force, %function
+	.global	trend_scope_force		@ also eye.s and sweep.s
 trend_scope_force:
 	push	{r4, lr}
 	ldr	r4, =RAM_BASE
@@ -336,18 +281,23 @@ trend_scope_force:
 	ldrb	r1, [r4, #0x17]
 	strb	r1, [r2, #V4_TR_SAVED_M]
 	cbnz	r0, 1f
-	strb	r0, [r4, #0x17]			@ r0 = 0: Auto
-	bl	trend_run_toggle
+	movs	r0, #1				@ mode 1 = Auto (d_0804c7e4: Normal, Auto, Single)
+	strb	r0, [r4, #0x17]			@ store it
+	bl	trend_run_set			@ run (r0 = 1), pressed again when missed
 	pop	{r4, pc}
-1:	cbz	r1, 9f
-	movs	r0, #0
-	strb	r0, [r4, #0x17]
-	bl	trend_rearm
+1:	cmp	r1, #1				@ Auto already?
+	beq	9f				@ nothing to change
+	movs	r0, #1				@ Auto
+	strb	r0, [r4, #0x17]			@ store it
+	bl	trend_rearm			@ as the menu's mode change
 9:	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
-@ trend_scope_restore - puts back what trend_scope_force saved. Keeps r4..r11.
+@ trend_scope_restore - puts back what trend_scope_force saved (also used by tool_restore_hw with the
+@ run flag and trigger mode of the snapshot). Output: r0 = 0, or 1 when the run flag did not get back.
+@ Keeps r4..r11.
 @ ----------------------------------------------------------------------------
+	.global	trend_scope_restore
 	.thumb_func
 	.type	trend_scope_restore, %function
 trend_scope_restore:
@@ -357,53 +307,105 @@ trend_scope_restore:
 	ldrb	r6, [r5, #V4_TR_SAVED_M]
 	ldrb	r0, [r5, #V4_TR_SAVED_A]
 	cbnz	r0, 2f
-	ldrb	r0, [r4, #0x2e]			@ was stopped
-	cbz	r0, 1f
-	bl	trend_run_toggle
-1:	strb	r6, [r4, #0x17]
+	bl	trend_run_set			@ was stopped (r0 = 0): stop, checked; r0 = the result
+	strb	r6, [r4, #0x17]			@ the mode back
 	pop	{r4, r5, r6, pc}
 2:	strb	r6, [r4, #0x17]			@ was running
 	ldrb	r0, [r4, #0x2e]
 	cbnz	r0, 3f
-	bl	trend_run_toggle
+	movs	r0, #1				@ wanted running
+	bl	trend_run_set			@ run, checked; r0 = the result
 	pop	{r4, r5, r6, pc}
-3:	cbz	r6, 9f
+3:	cmp	r6, #1				@ the user's mode is Auto, as forced: armed already
+	beq	9f
 	mov	r0, r6
 	bl	trend_rearm
-9:	pop	{r4, r5, r6, pc}
+9:	movs	r0, #0				@ running as it was
+	pop	{r4, r5, r6, pc}
 
 @ ----------------------------------------------------------------------------
-@ trend_before_save - SETTINGS_SAVE (usb task, just before the settings are written and the meter
-@ restarts): while the trend page is open the trigger mode 0x2000010f reads the user's again, not
-@ the Auto the trend set. Leaf; changes r0, r1 and the flags.
+@ trend_run_set - r0 = run state wanted (0 stopped, else running): presses key 15 (trend_run_toggle) while
+@ the run flag 0x20000126 differs, three presses at most. The handler does nothing when the low battery
+@ warning lands on the borrowed page byte just before it reads it; the next press borrows anew.
+@ Output: r0 = 0 the flag is as wanted, 1 it is not. Keeps r4..r11.
 @ ----------------------------------------------------------------------------
-	.global	trend_before_save
+	.global	trend_run_set		@ also tools.s, uartsend.s, zoom.s
 	.thumb_func
-	.type	trend_before_save, %function
-trend_before_save:
-	ldr	r0, =V4
-	ldrb	r1, [r0, #V4_TR_ON]
-	cbz	r1, 9f
-	ldrb	r1, [r0, #V4_TR_SAVED_M]
-	ldr	r0, =0x2000010F
-	strb	r1, [r0]
-9:	bx	lr
+	.type	trend_run_set, %function
+trend_run_set:
+	push	{r4, r5, r6, lr}		@ r6: alignment
+	subs	r4, r0, #0			@ wanted
+	it	ne				@ running
+	movne	r4, #1				@ as 1
+	movs	r5, #3				@ presses left
+1:	ldr	r0, =RAM_BASE			@ settings
+	ldrb	r0, [r0, #0x2e]			@ run flag now
+	cmp	r0, #0				@ running?
+	it	ne				@ yes
+	movne	r0, #1				@ as 1
+	cmp	r0, r4				@ as wanted?
+	beq	8f				@ done
+	cbz	r5, 9f				@ no press left
+	subs	r5, #1				@ one less
+	bl	trend_run_toggle		@ key 15 under a page borrow
+	b	1b				@ read it back
+8:	movs	r0, #0				@ reached
+	pop	{r4, r5, r6, pc}
+9:	movs	r0, #1				@ not reached
+	pop	{r4, r5, r6, pc}
 
 @ ----------------------------------------------------------------------------
 @ trend_run_toggle - runs fn_0800bd60 (key 15) as on the scope page: run / stop. The page byte
 @ reads 2 for the call and is put back. Keeps r4..r11.
 @ ----------------------------------------------------------------------------
+	.global	trend_run_toggle	@ also the software trigger's re-arm (trigger2.s)
 	.thumb_func
 	.type	trend_run_toggle, %function
 trend_run_toggle:
 	push	{r4, r5, r6, lr}
-	ldr	r4, =UI_PAGE
-	ldrb	r5, [r4]
-	movs	r0, #2
-	strb	r0, [r4]
+	movs	r0, #2				@ the scope page for the key handler
+	bl	page_borrow			@ r0 = the byte as it was
+	mov	r5, r0				@ kept over the call
 	bl	fn_0800bd60
-	strb	r5, [r4]
+	mov	r0, r5				@ the byte as it was
+	bl	page_return			@ back, a warning set meanwhile kept
 	pop	{r4, r5, r6, pc}
+
+@ ----------------------------------------------------------------------------
+@ page_borrow - r0 = temporary page byte: reads the page byte and stores the temporary one in one masked
+@ step, so a low battery warning set by the timer is in the returned byte or lands on the temporary one.
+@ Output: r0 = the byte as it was, for page_return. Leaf; changes r1, r2, r12.
+@ ----------------------------------------------------------------------------
+	.global	page_borrow		@ also tools.s, sweep.s, uartsend.s, usb_remote.s
+	.thumb_func
+	.type	page_borrow, %function
+page_borrow:
+	mrs	r12, primask			@ the timer stays out
+	cpsid	i				@ held off
+	ldr	r1, =UI_PAGE			@ the page byte
+	ldrb	r2, [r1]			@ as it is
+	strb	r0, [r1]			@ the temporary page
+	mov	r0, r2				@ the byte as it was
+	msr	primask, r12			@ interrupts as before
+	bx	lr				@ done
+
+@ ----------------------------------------------------------------------------
+@ page_return - r0 = the page byte as page_borrow returned it: written back with the low battery bit 7
+@ of it or of the byte now (set by the timer while borrowed), interrupts off. Leaf; changes r0..r3.
+@ ----------------------------------------------------------------------------
+	.global	page_return		@ also tools.s, sweep.s, uartsend.s, usb_remote.s
+	.thumb_func
+	.type	page_return, %function
+page_return:
+	mrs	r2, primask			@ the timer stays out
+	cpsid	i				@ held off
+	ldr	r1, =UI_PAGE			@ the page byte
+	ldrb	r3, [r1]			@ as it is now
+	and	r3, r3, #0x80			@ its low battery bit
+	orrs	r0, r3				@ with the saved byte
+	strb	r0, [r1]			@ put back
+	msr	primask, r2			@ interrupts as before
+	bx	lr				@ done
 
 @ ----------------------------------------------------------------------------
 @ trend_rearm - r0 = trigger mode just stored, scope running: what the menu's trigger mode change
@@ -413,6 +415,7 @@ trend_run_toggle:
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	trend_rearm, %function
+	.global	trend_rearm		@ also uartsend.s
 trend_rearm:
 	push	{r4, lr}
 	sub	sp, #8
@@ -458,6 +461,7 @@ trend_rearm:
 @ trend_meter_on - the meter-on block of fn_0800e2f4, except that byte 0x20001024 is left 0 (keys
 @ are not blocked while no frame comes). Keeps r4..r11.
 @ ----------------------------------------------------------------------------
+	.global	trend_meter_on
 	.thumb_func
 	.type	trend_meter_on, %function
 trend_meter_on:
@@ -495,6 +499,7 @@ trend_meter_on:
 @ ----------------------------------------------------------------------------
 @ trend_meter_off - the meter-off block of fn_0800e3e4. Keeps r4..r11.
 @ ----------------------------------------------------------------------------
+	.global	trend_meter_off
 	.thumb_func
 	.type	trend_meter_off, %function
 trend_meter_off:
@@ -535,42 +540,68 @@ trend_meter_off:
 	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
-@ trend_page_borrow - meter_restore (key task): on the trend page the meter key handlers need the
-@ page byte 1. Output: r0 = 1 when it was 8 and is 1 now, else 0. Leaf; changes r1, r2.
-@ trend_page_return - r0 = what trend_page_borrow returned: puts 8 back while the page byte still
-@ reads 1 (bit 7 kept). Leaf; changes r1, r2.
+@ trend_page_borrow - key task: on the tool page, and on the scope page or its menu while the meter box
+@ is on, the meter key handlers need the page byte 1. Output: r0 = the byte it replaced (T_BORROW is set
+@ meanwhile), or 0 when nothing was replaced. Changes r1, r2, r12.
+@ trend_page_return - r0 = what trend_page_borrow returned: puts that page back while the byte still
+@ reads 1 (the low battery bit 7 of either is kept), compare and store in one masked step. Leaf; changes
+@ r1, r2, r12.
 @ ----------------------------------------------------------------------------
 	.global	trend_page_borrow
 	.thumb_func
 	.type	trend_page_borrow, %function
 trend_page_borrow:
-	ldr	r1, =UI_PAGE
-	ldrb	r2, [r1]
-	movs	r0, #0
-	cmp	r2, #8
-	bne	9f
-	movs	r0, #1
-	strb	r0, [r1]
-9:	bx	lr
+	push	{r4, lr}			@ r4 = page byte address
+	ldr	r4, =UI_PAGE			@ the page byte
+	ldrb	r2, [r4]			@ r2 = as it is
+	and	r0, r2, #0x7F			@ without the low battery bit
+	cmp	r0, #1				@ the meter page?
+	beq	8f				@ nothing to borrow
+	cmp	r0, #8				@ the tool page?
+	beq	1f				@ borrow
+	bl	meterbox_page			@ scope page or menu with the box (keeps r2)
+	cbz	r0, 8f				@ no
+1:	movs	r0, #1				@ the meter page
+	bl	page_borrow			@ borrowed; r0 = the replaced byte
+	ldr	r1, =V4 + V5_PTR		@ the tools block
+	ldr	r1, [r1]			@ read it
+	cbz	r1, 2f				@ none
+	movs	r2, #1				@ borrowed
+	strb	r2, [r1, #T_BORROW]		@ seen by meterbox_track and the display task
+2:	pop	{r4, pc}			@ done, r0 = the replaced byte
+8:	movs	r0, #0				@ nothing replaced
+	pop	{r4, pc}			@ done
 
 	.global	trend_page_return
 	.thumb_func
 	.type	trend_page_return, %function
 trend_page_return:
-	cbz	r0, 9f
-	ldr	r1, =UI_PAGE
-	ldrb	r2, [r1]
-	and	r0, r2, #0x7F
-	cmp	r0, #1
-	bne	9f
-	and	r2, r2, #0x80
-	orr	r2, r2, #8
-	strb	r2, [r1]
-9:	bx	lr
+	cbz	r0, 9f				@ nothing was replaced
+	mrs	r12, primask			@ the timer stays out
+	cpsid	i				@ held off
+	ldr	r1, =UI_PAGE			@ the page byte
+	ldrb	r2, [r1]			@ as it is now
+	and	r2, r2, #0x7F			@ without bit 7
+	cmp	r2, #1				@ still the borrowed page?
+	bne	1f				@ no: it is left alone
+	ldrb	r2, [r1]			@ as it is now
+	and	r2, r2, #0x80			@ bit 7 set meanwhile
+	orrs	r0, r2				@ with the replaced byte
+	strb	r0, [r1]			@ put back
+1:	msr	primask, r12			@ interrupts as before
+	ldr	r1, =V4 + V5_PTR		@ the tools block
+	ldr	r1, [r1]			@ read it
+	cbz	r1, 9f				@ none
+	movs	r2, #0				@ no longer borrowed
+	strb	r2, [r1, #T_BORROW]		@ clear
+9:	bx	lr				@ done
 
 @ ----------------------------------------------------------------------------
 @ trend_page_scope - the page gates of the display task (fn_0803da50) and the osc task
-@ (fn_08020e98): r0 = 2 on the scope page and on the trend page, else the page byte. Leaf.
+@ (fn_08020e98): r0 = 2 on the scope page and on the trend page, else the page byte. Under the low
+@ battery warning (0x82) it is 2 while autoset (0x20000127), auto-correction (0x20000128) or the zero
+@ measurement (0x2000012B) runs: all advance only behind these gates and hold the keys until they finish.
+@ Leaf; changes r0..r2.
 @ ----------------------------------------------------------------------------
 	.global	trend_page_scope
 	.thumb_func
@@ -581,7 +612,18 @@ trend_page_scope:
 	cmp	r0, #8
 	it	eq
 	moveq	r0, #2
-	bx	lr
+	cmp	r0, #0x82			@ the scope page with the low battery warning?
+	bne	9f				@ no
+	ldr	r1, =0x20000127			@ autoset's byte, auto-correction's behind it
+	ldrb	r2, [r1, #0]			@ autoset running
+	ldrb	r0, [r1, #1]			@ auto-correction running
+	orrs	r2, r2, r0			@ either
+	movs	r0, #0x82			@ the page byte again (r0 was used)
+	ldrb	r1, [r1, #4]			@ zero measurement running
+	orrs	r1, r1, r2			@ any of the three?
+	it	ne				@ yes
+	movne	r0, #2				@ it finishes on the warned scope page
+9:	bx	lr
 
 	.ltorg
 
@@ -644,10 +686,14 @@ trend_add:
 	.type	trend_meter, %function
 trend_meter:
 	push	{r4, lr}
+	bl	meterbox_frame			@ meterbox.s: frames arrive, and when
 	ldr	r4, =V4
 	ldrb	r0, [r4, #V4_TR_ON]
 	cmp	r0, #0
 	beq	9f
+	ldrb	r0, [r4, #V5_KIND]		@ another tool?
+	cmp	r0, #TK_TREND			@ the trend view records
+	bne	9f				@ no
 	movs	r0, #1
 	strb	r0, [r4, #V4_TR_SEEN]
 	ldrb	r0, [r4, #V4_TR_FRESH]
@@ -706,17 +752,23 @@ tr_unit_qty:	@ quantity: 0 voltage, 1 resistance, 2 capacitance, 3 degC, 4 curre
 	.ltorg
 
 @ ----------------------------------------------------------------------------
-@ acq_decoders - osc task, right after fn_080242ec on a complete acquisition: the servo decoder,
-@ the trend's channels, then the bus decoder (decode.s). Keeps r4..r11.
+@ the trend's channels, then the bus decoder (decode.s). A capture the software trigger rejected in
+@ Normal or Single (trigger2.s) reaches only the trend, which records amplitudes. Keeps r4..r11.
 @ ----------------------------------------------------------------------------
 	.global	acq_decoders
 	.thumb_func
 	.type	acq_decoders, %function
 acq_decoders:
 	push	{r4, lr}
+	bl	qual_blocked		@ rejected capture?
+	cbnz	r0, 1f			@ yes: no decoder sees it
 	bl	servo_decode
 	bl	trend_capture
+	bl	eye_capture		@ eye.s: into the eye diagram
+	bl	sw_capture		@ sweep.s: into the Bode / ESR sums
 	bl	decode_capture
+	pop	{r4, pc}
+1:	bl	trend_capture		@ the amplitude record goes on
 	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
@@ -736,6 +788,9 @@ trend_capture:
 	ldrb	r1, [r0, #V4_TR_ON]
 	cmp	r1, #0
 	beq	9f
+	ldrb	r1, [r0, #V5_KIND]		@ another tool?
+	cmp	r1, #TK_TREND			@ the trend view records
+	bne	9f				@ no
 	ldrb	r1, [r0, #V4_TR_FROZEN]
 	cmp	r1, #0
 	bne	9f
@@ -835,6 +890,9 @@ trend_roll:
 	ldrb	r1, [r0, #V4_TR_ON]
 	cmp	r1, #0
 	beq	9f
+	ldrb	r1, [r0, #V5_KIND]		@ another tool?
+	cmp	r1, #TK_TREND			@ the trend view records
+	bne	9f				@ no
 	ldrb	r1, [r0, #V4_TR_FROZEN]
 	cmp	r1, #0
 	bne	9f
@@ -936,6 +994,8 @@ trend_display:
 	cbz	r4, 2f
 	ldrb	r0, [r5, #V4_TR_ON]
 	cbz	r0, 1f
+	ldrb	r0, [r5, #V5_KIND]		@ another tool open?
+	cbnz	r0, 1f				@ the trend's block goes
 	ldr	r0, [r4, #B_SESSION]
 	ldrb	r1, [r5, #V4_TR_SESSION]
 	cmp	r0, r1
@@ -951,6 +1011,9 @@ trend_display:
 2:	ldrb	r0, [r5, #V4_TR_ON]
 	cmp	r0, #0
 	beq	9f
+	ldrb	r0, [r5, #V5_KIND]		@ another tool?
+	cmp	r0, #TK_TREND			@ only the trend view draws here
+	bne	9f				@ no
 	ldr	r0, =UI_PAGE
 	ldrb	r0, [r0]
 	cmp	r0, #8
@@ -1003,6 +1066,7 @@ trend_display:
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	trend_zero, %function
+	.global	trend_zero			@ also zoom.s
 trend_zero:
 	movs	r2, #0
 1:	subs	r1, #4
@@ -1226,6 +1290,7 @@ trend_merge:
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	trend_region, %function
+	.global	trend_region			@ also zoom.s
 trend_region:
 	push	{r4, lr}
 	ldr	r4, =LCD_RECT
@@ -1245,6 +1310,7 @@ trend_region:
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	trend_flush, %function
+	.global	trend_flush			@ also zoom.s
 trend_flush:
 	push	{r4, lr}
 	bl	fn_08042ee0
@@ -1260,6 +1326,7 @@ trend_flush:
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	trend_text, %function
+	.global	trend_text			@ also zoom.s
 trend_text:
 	push	{r4, lr}
 	sub	sp, #16
@@ -1279,6 +1346,7 @@ trend_text:
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	trend_nomem, %function
+	.global	trend_nomem			@ also zoom.s
 trend_nomem:
 	push	{r4, r5, r6, lr}
 	movw	r0, #6400			@ 200 x 16 x 2
@@ -1363,7 +1431,20 @@ trend_draw:
 	ldr	r3, =tr_t_hold
 	movw	r12, #C_CH1
 	bl	trend_text
-1:	bl	trend_flush
+1:	ldr	r0, =V4 + V5_PTR		@ the tools block
+	ldr	r0, [r0]
+	cbz	r0, 11f				@ none: never zoomed
+	ldrh	r1, [r0, #T_VIEW]		@ horizontal and vertical zoom
+	cbz	r1, 11f				@ unzoomed: no note
+	adds	r0, #T_VIEW
+	bl	zoom_tag			@ zoom.s: "ZOOM 4x V1x H"
+	mov	r3, r0
+	movs	r0, #150			@ between the time and HOLD
+	movs	r1, #1
+	movs	r2, #112
+	movw	r12, #C_CH2
+	bl	trend_text
+11:	bl	trend_flush
 	movs	r7, #18				@ r7 = y of the next slot
 	movs	r5, #0				@ r5 = source
 2:	cbz	r5, 3f
@@ -1415,7 +1496,8 @@ trend_draw:
 	.type	trend_strip, %function
 trend_strip:
 	push	{r4, r5, r6, r7, r8, r9, r10, r11, lr}
-	sub	sp, #28				@ [sp] the total {min, max, mean, count}, [sp,#16] now
+	sub	sp, #28				@ [sp] the total {min, max, mean, count}, [sp,#16] now,
+						@ [sp,#20] the column's record
 	mov	r5, r0				@ r5 = source
 	mov	r7, r1				@ r7 = y
 	str	r2, [sp, #16]
@@ -1542,6 +1624,7 @@ trend_strip:
 	cmp	r0, #0
 	beq	8f
 	vldr	s14, [sp, #0]			@ s14 = lowest
+	vldr	s13, [sp, #4]			@ s13 = highest
 	vldr	s0, [sp, #4]
 	vsub.f32	s0, s0, s14
 	movs	r0, #0
@@ -1555,7 +1638,10 @@ trend_strip:
 	vdiv.f32	s15, s1, s0
 61:	movs	r9, #0				@ r9 = column
 	mov	r11, #-1			@ r11 = mean of the column before, -1 none
-7:	add	r0, r8, r9, lsl #4
+7:	mov	r0, r9				@ screen column
+	mov	r1, r8				@ the source's columns
+	bl	trend_column			@ r0 = the record this column shows
+	str	r0, [sp, #20]
 	ldr	r1, [r0, #12]
 	cmp	r1, #0
 	bne	71f
@@ -1564,7 +1650,7 @@ trend_strip:
 71:	vldr	s0, [r0, #4]			@ maximum: the upper end
 	bl	trend_y
 	mov	r2, r1
-	add	r0, r8, r9, lsl #4
+	ldr	r0, [sp, #20]
 	vldr	s0, [r0, #0]
 	bl	trend_y
 	mov	r3, r1				@ lower end
@@ -1573,7 +1659,7 @@ trend_strip:
 	mov	r3, r10
 	mov	r0, r9
 	bl	trend_vline
-	add	r0, r8, r9, lsl #4
+	ldr	r0, [sp, #20]
 	vldr	s0, [r0, #8]
 	bl	trend_y
 	mov	r2, r1				@ r2 = this mean's y
@@ -1605,8 +1691,39 @@ tr_qty_unit:	@ unit text index per quantity: V ohm F degC A degF
 	.p2align 2
 
 @ ----------------------------------------------------------------------------
-@ trend_y - s0 = value, s14 = lowest, s15 = px per unit: r1 = row 0..41 of the graph (20 when all
-@ values are equal). Leaf; changes s0 and the flags.
+@ trend_column - r0 = screen column 0..299, r1 = the source's columns. Output: r0 = the record the screen
+@ column shows: column r0 unzoomed, else the first column view_columns names for it (a zoomed view
+@ shows at most half of the 300 columns, so every recorded column is first in some screen column).
+@ Keeps r4..r11.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	trend_column, %function
+trend_column:
+	push	{r4, r5, lr}
+	sub	sp, #4
+	mov	r4, r0				@ r4 = column
+	mov	r5, r1				@ r5 = columns
+	ldr	r0, =V4 + V5_PTR		@ the tools block
+	ldr	r0, [r0]
+	cmp	r0, #0				@ none?
+	beq	8f				@ unzoomed
+	adds	r0, #T_VIEW			@ the view state
+	ldrb	r1, [r0]			@ horizontal zoom
+	cmp	r1, #0				@ unzoomed?
+	beq	8f				@ its own record
+	mov	r1, #COLUMNS			@ items
+	mov	r2, r4				@ screen column
+	mov	r3, #COLUMNS			@ screen columns
+	bl	view_columns			@ r0 = the item
+	mov	r4, r0
+8:	add	r0, r5, r4, lsl #4		@ its record
+	add	sp, #4
+	pop	{r4, r5, pc}
+
+@ ----------------------------------------------------------------------------
+@ trend_y - s0 = value, s14 = lowest, s15 = px per unit, s13 = highest: r1 = row 0..41 of the graph
+@ (20 when all values are equal); with a vertical zoom the row view_row gives for the visible part.
+@ Keeps r0, r2, r3; changes r1, s0..s5 and the flags.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	trend_y, %function
@@ -1615,7 +1732,22 @@ trend_y:
 	vcmp.f32	s15, #0
 	vmrs	APSR_nzcv, fpscr
 	beq	9f
-	vsub.f32	s0, s0, s14
+	ldr	r1, =V4 + V5_PTR		@ the tools block
+	ldr	r1, [r1]
+	cbz	r1, 1f				@ none
+	ldrb	r1, [r1, #T_VIEW + 1]		@ vertical zoom
+	cbz	r1, 1f				@ none
+	push	{r0, r2, r3, lr}
+	ldr	r0, =V4 + V5_PTR
+	ldr	r0, [r0]
+	adds	r0, #T_VIEW			@ the view state
+	movs	r1, #42				@ rows
+	vmov.f32	s1, s14			@ lowest
+	vmov.f32	s2, s13			@ highest
+	bl	view_row			@ r0 = row
+	mov	r1, r0
+	pop	{r0, r2, r3, pc}
+1:	vsub.f32	s0, s0, s14
 	vmul.f32	s0, s0, s15
 	vcvt.s32.f32	s0, s0
 	vmov	r1, s0
@@ -1653,6 +1785,7 @@ trend_vline:
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	trend_value, %function
+	.global	trend_value			@ also zoom.s
 trend_value:
 	push	{r4, r5, r6, r7, lr}
 	sub	sp, #36				@ [sp] / [sp,#4] arguments, [sp,#8] the number

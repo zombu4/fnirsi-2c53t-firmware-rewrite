@@ -369,6 +369,7 @@ fn_08008c60:
 	uxtab	r0, r1, r0
 	subs	r0, #0x80
 	strh.w	r0, [r11, #0x1c]
+	bl	adj_end				@ storage.s: autoset's last setting is written
 	movw	r0, #0x2d6c
 	movt	r0, #0x2000
 	ldr	r0, [r0, #0]

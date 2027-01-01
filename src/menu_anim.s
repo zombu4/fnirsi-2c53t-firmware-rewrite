@@ -62,7 +62,7 @@ menu_anim_frame:
 	cmp	r0, #8
 	bne	1f
 	movs	r0, #0
-	bl	trend_display
+	bl	tool_display			@ tools.s: trend_display, then another tool's drawing
 	b	9f
 1:	cbnz	r0, 9f
 	ldr	r0, =MENU_SEL

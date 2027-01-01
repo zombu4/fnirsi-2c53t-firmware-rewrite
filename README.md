@@ -41,8 +41,105 @@ All user-interface pictures: [docs/screenshots/ui_pictures.png](docs/screenshots
 
 ### Application
 
-- Runs on the meter as assembly firmware (About shows **V1.4.21**). It started as a byte-identical
+- Assembly firmware for the meter (About shows **V1.4.22**; tested in the emulator, its meter checks
+  are listed below). It started as a byte-identical
   port of the vendor application V1.2.0 and is now developed on its own.
+- **Tools menu** (V1.4.22, `src/tools.s`): the oscilloscope menu item "Decode" is now "Tools", with
+  the categories Serial (UART, RS-485, MIDI, DMX512, S.Port, UART send), Field bus (Modbus RTU,
+  Modbus ASCII, M-Bus, PROFIBUS CH1, PROFIBUS CH1-CH2), Chip bus (1-Wire, SWD, I3C SDR, Servo PWM),
+  Measure (Trend view, Meter box, Zoom view, Eye, Bode, Cap ESR), SW trigger and Setup (settings of
+  the decoder that is on, else of the meter box). Key 15 opens a category or applies an entry, key 10
+  goes back to the categories, key 4 steps a setup value back.
+- **Meter box** (V1.4.22, `src/meterbox.s`): Tools -> Measure -> Meter box keeps the multimeter
+  running beside the oscilloscope: a box over the traces with the function, the reading and unit,
+  AUTO, HOLD and "!" from 30 V; "--" without a meter frame for 1 s. The scope keys are unchanged;
+  Tools -> Setup steps the meter function and hold. Decoder rows start below the box (6 instead of
+  9). Which ground the meter jacks share with the probes is not established: check grounds.
+- **Zoom view** (V1.4.22, `src/zoom.s`, `src/view.s`): Tools -> Measure -> Zoom view shows what the
+  scope shows (Y-T, the spectrum with FFT on, X-Y) from a copy of one capture. Keys 13 / 14 zoom,
+  11 / 12 move, 5 the other axis, 7 reset, 15 run / stop, 10 back. It zooms within the captured
+  samples only; not in roll. The trend view zooms with the same keys.
+- **Bus decoders** (V1.4.22, `src/decode.s`, `src/decode_uart.s`, `src/decode_chip.s`): nine more
+  decoders. Each result comes from one capture, so nothing is decoded without gaps; rates and time
+  mapping have not been checked against the meter.
+  - UART: fixed or automatic rate, 5 to 9 data bits, parity, 1 or 2 stop bits, LSB or MSB first,
+    normal or inverted, rows in hexadecimal or text, breaks and parity / framing errors marked.
+  - RS-485: the same on CH1 minus CH2 (threshold 0 V) or on one channel; needs a common reference.
+  - MIDI: 31250 8N1, logic side of the interface; note, controller and system messages, running
+    status, SysEx.
+  - DMX512: 250000 8N2; break, start code, slot numbers and values. One capture holds about 18 of
+    the 513 slots; without a break the values have no slot numbers.
+  - Modbus RTU (default 19200 8E1) and Modbus ASCII (default 7E1): address, function, exception,
+    data, CRC / LRC check; long frames are cut.
+  - 1-Wire (standard speed): reset, presence, ROM command and bytes. A whole ROM code after a reset
+    does not fit in one capture; overdrive is not decoded.
+  - SWD: SWCLK on CH1, SWDIO on CH2; request, ACK, data with parity, line reset; turnaround 1 to 4
+    clocks and the overrun data phase are settings.
+  - I3C: SCL on CH1, SDA on CH2; SDR only (nothing after an HDR entry is decoded); addresses, ACK,
+    parity, command names, ENTDAA.
+- **Software triggers** (V1.4.22, `src/trigger2.s`): Tools -> SW trigger: runt, pulse width, rise /
+  fall time and video (PAL / NTSC: any line, vertical sync, field 1 / 2, line n), with times from
+  10 ns to 1 s and a second level. They test each capture after it is taken, so the scope is blind
+  between captures and rare events are missed. Video lines and fields need 800 ns per sample or
+  faster (vertical sync also works at 2 us); off in roll and X-Y. Normal keeps the old trace until
+  a capture qualifies, Auto shows it as "unqualified", Single arms again.
+- **Bode plot** (V1.4.22, `src/bode.s`, `src/sweep.s`): Tools -> Measure -> Bode: generator and CH1
+  at the input of a circuit, CH2 at its output; 7 Hz to 50 kHz, 5, 10 or 20 points per decade, AC
+  coupled. First a through sweep with the CH2 probe on the CH1 point (key 2), then the circuit
+  (key 15). Gain, phase (key 4 switches, or a table), -3 dB points, marker and zoom; key 9 writes
+  `2:/Bode/BODEnnn.CSV`.
+- **Capacitor ESR** (V1.4.22, `src/esr.s`): Tools -> Measure -> Cap ESR: generator through a series
+  resistor to the capacitor (discharge it first), CH1 at the generator side of the resistor, CH2
+  across the capacitor. ESR, capacitance, impedance and phase at 1, 10 and 50 kHz. Through step
+  first (both probes at the generator side of the resistor, key 2), optional short step (wire in
+  place of the capacitor, key 5), then key 15. Resistor 10, 47, 100, 470, 1000 (default) or 5100 ohm
+  (keys 13 / 14); values below 1000 ohm stay locked until the output drive has been checked on the
+  meter. "open: no ESR" is shown for an open circuit. No ESR function of the multimeter chip
+  (SD7502) is documented.
+- **UART send** (V1.4.22, `src/uartsend.s`): Tools -> Serial -> UART send: the generator output
+  sends a message once as serial bits and CH1 reads the reply. Up to 16 messages come from
+  `2:/Serial/SEND.TXT` (first line `115200 8N1` style, then `name = 01 03 FF` or `name = "text"`),
+  or bytes from USB. Keys 11 / 12 choose, 15 sends, 5 hex / text, 7 reload, 13 / 14 level
+  0.1..3.0. Logic level only, no RS-232 levels. Measure the output level before wiring a device; on
+  one shared wire add a series resistor (the sent bytes are removed from the reply, and share its
+  capture).
+- **Eye diagram** (V1.4.22, `src/eye.s`): Tools -> Measure -> Eye: CH1, CH2 or CH1-CH2, bit rate
+  automatic, from the list or as a value; two bit times of hit density over many captures. Shown:
+  UI (fitted bit time), height H = (mean of level 1 - 3 sigma) - (mean of level 0 + 3 sigma) at the
+  sampling instant, width W = UI - 6 sigma of the edge time error, jitter rms and peak to peak, the
+  two levels and the captures counted. Needs at least 4 samples per bit. Key 15 holds, 7 clears.
+- **Tool settings** (V1.4.22, `src/tools.s`): meter box on / off and the setup of the decoders,
+  software triggers, Bode, ESR, UART level and eye are kept in `2:/Settings/TOOLS.BIN` and
+  `TOOLS.BAK`, written in turn. Which decoder, trigger type or tool is on is not saved.
+- **Held captures and meter checks** (V1.4.22): opening UART send, Bode, Cap ESR or Eye replaces a
+  held scope capture. Cap ESR waits up to 30 s while a large capacitor charges. The V1.4.22 tests run
+  in an emulator; checks on the meter, among them the generator output level (the UART level values
+  are nominal) and the analog side, are open.
+- **Fixed** (V1.4.22, present in V1.4.21):
+  - The trend view set the trigger to Normal instead of Auto when it forced the scope to run.
+  - The calibration count text passed no argument for its text field.
+  - The USB task had 512 bytes of stack; its deepest path is 596 bytes by static analysis, before the
+    208 bytes a task switch adds. It now has 872 bytes. The static paths of the fpga, dvom_RX and
+    dvom_TX tasks with a task switch did not fit their stacks either.
+  - A drive command waiting to be served could be dropped by another USB class request, such as
+    GET_MAX_LUN.
+  - A USB bus reset left waiting drive events, the configured state and DTR in place; deconfiguration
+    kept the receive state and buffers, and an answer to a request from before a reset could reach the
+    next session.
+  - A reply could wait without limit for the host to read, keeping the USB task from serving the drive.
+  - FILE_WRITE matched a later chunk by its offset only, so a late chunk of one file could be written
+    into another; it created or truncated the file before checking the first chunk against the total;
+    and it recorded the file object before the file was open.
+- **USB protocol changes** (V1.4.22): new status 8 (a failed SCOPE_CHANNEL could not be undone) and
+  status 9 (a key was taken and its handling had not returned within 500 ms). While an autoset,
+  auto-correction or zero measurement runs, key, setting, save and drive commands answer busy
+  (status 4) and are not run: send them again. PAGE, KEY and DRIVE hand their key to the key task
+  with time limits, so a host waits longer than 1 s for them. A bus reset or deconfiguration ends the
+  session: its pending replies are not sent. Details: **[PROTOCOL.md](PROTOCOL.md)**.
+- **Memory** (V1.4.22): the task stacks are redistributed, the kernel heap gained a second 1 KB region
+  and the allocator pool is 2 KB smaller than in V1.4.21.
+- **Not in this release**: protection of the settings page against a power loss while it is rewritten;
+  planned for V1.4.23.
 - **Diode test** (V1.4.20, `src/diode.s`): beeps once when a diode is connected (the first reading
   after two or more open readings), at the fixed continuity level, whatever the sound setting; the
   reading is coloured by its forward voltage: red below 150 mV (short), yellow up to 450 mV
@@ -66,8 +163,8 @@ All user-interface pictures: [docs/screenshots/ui_pictures.png](docs/screenshots
   generator waveform. Long HOLD on the multimeter page opens the trend view unless changed.
 - **Trend view** (V1.4.21, `src/trend.s`): meter reading, CH1 and CH2 recorded over time (minimum, maximum
   and average per column; the columns start at one second each and double as they fill). Long press
-  HOLD on the meter page, or oscilloscope menu -> Decode -> Trend view. HOLD freezes, REL clears.
-  Not saved.
+  HOLD on the meter page, or oscilloscope menu -> Tools -> Measure -> Trend view (V1.4.21: Decode ->
+  Trend view). HOLD freezes; REL resets a zoomed view, else clears. Not saved.
 - **Wave files** (V1.4.21, `src/wavefiles.s`): `*.CSV` files in `2:/Waveform` are listed on the signal
   generator page after the 13 built-in waveforms (at most 32). One number per line (sign, decimal
   point, exponent; blank and `#` lines skipped; of a line with commas the first column), 2 to 4096
@@ -79,15 +176,15 @@ All user-interface pictures: [docs/screenshots/ui_pictures.png](docs/screenshots
   X1-X2 cursors on (not in X-Y), puts Y1 / Y2 on the trace of the selected channel at X1 / X2
   (limited to -100..+100), with the Y lines and readouts; the cursor keys keep moving X1 / X2, and
   Y values set by hand are replaced at the next pass. Not saved.
-- **Servo PWM decoder** (V1.4.20, `src/servo.s`): oscilloscope menu -> Decode -> Servo PWM shows the
+- **Servo PWM decoder** (V1.4.20, `src/servo.s`): oscilloscope menu -> Tools -> Chip bus -> Servo PWM shows the
   pulse width, the position (-100..+100 for 1000..2000 us) and the min / max width at time bases
   200 us..5 ms per division, and the frame rate at 1, 2 and 5 ms, while the scope runs (not stopped,
   Single or X-Y). The width is counted in whole samples: 8, 20, 40, 80 or 200 us by time base, so at
   5 ms the position moves in steps of 40; 1 ms or faster is advised. "--" means less than 12 counts
   of signal, no complete pulse, or a width outside 500..2500 us. Not saved; set by keys only (the USB
   channel has no command for it, nor for Track).
-- **Serial bus decoders** (V1.4.21, `src/decode.s`): oscilloscope menu -> Decode -> S.Port, M-Bus,
-  PROFIBUS CH1 or PROFIBUS CH1-CH2; one decoder at a time, on every running capture and on a Single
+- **Serial bus decoders** (V1.4.21, `src/decode.s`): oscilloscope menu -> Tools: S.Port (Serial),
+  M-Bus, PROFIBUS CH1 or PROFIBUS CH1-CH2 (Field bus); one decoder at a time, on every running capture and on a Single
   capture (time bases up to 20 ms per division, not in X-Y). Telegrams are listed over the traces
   with checksum, parity, framing and cut marks. S.Port: 57600 8N1, inverted, on the selected
   channel. M-Bus: 300 to 9600 8E1 on the selected channel; master requests are seen on the bus

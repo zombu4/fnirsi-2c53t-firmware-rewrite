@@ -1714,8 +1714,8 @@ create_tmr_svc_record_or_halt:
 	movt	r0, #:upper16:timer_service_task
 	movw	r1, #:lower16:t_080bc038
 	movt	r1, #:upper16:t_080bc038
-	movs	r2, #0x80
-	movs	r3, #0xa
+	movs	r2, #0x98		@ words, 608 bytes (V1.2.0: 0x80): the battery timer's callback runs
+	movs	r3, #0xa		@ 324 deep below the task (tests/test_stack_depth.py)
 	bl	fn_080426a0
 	str	r0, [sp, #0x8]
 	b.n	.L08042e16

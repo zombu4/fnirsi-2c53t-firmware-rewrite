@@ -855,6 +855,7 @@
 	bl	scan_capture_files
 	strb.w	r0, [r10, #0xe1b]
 	bl	usercal_boot_load	@ usercal.s: load 2:/Settings/USERCAL.BIN (keeps r4..r11)
+	bl	tools_boot_load		@ tools.s: tools block, 2:/Settings/TOOLS.BIN (keeps r4..r11)
 	ldr.w	r0, [r11, #4]
 	mov.w	r6, #0xffffffff
 	orr	r0, r0, #8

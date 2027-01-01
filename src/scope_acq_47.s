@@ -299,7 +299,10 @@ fn_080242ec:
 	b.n .L0802434a
 	@ PATH A: find the trigger crossing, then copy / resample / clamp
 .L08024576:
-	bl find_level_crossing
+	bl qual_find		@ software trigger (trigger2.s), else find_level_crossing
+	cmp r0, #0		@ rejected in Normal or Single?
+	bne.w .L08025060	@ yes: the display arrays keep the old trace
+	nop			@ keeps the literal words below word aligned
 	ldrsh.w r1, [r8, #0xdbc]        @ halfword 0x20000eb4
 	ldrb.w r0, [r8, #0x17]          @ byte 0x2000010f
 	cmp r1, #0

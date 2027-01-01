@@ -556,11 +556,24 @@ SECTIONS
     KEEP(*(.text.diode))                                           /* diode test tone and colour, src/diode.s */
     KEEP(*(.text.cursor_track))                                /* cursor tracking, src/cursor_track.s */
     KEEP(*(.text.servo))                                       /* RC servo decoder, src/servo.s */
-    KEEP(*(.text.decode))                                          /* S.Port, M-Bus, PROFIBUS, src/decode.s */
+    KEEP(*(.text.decode))                                          /* bus decoders, src/decode.s */
+    KEEP(*(.text.decode_uart))                                     /* UART, MIDI, DMX512, Modbus, src/decode_uart.s */
+    KEEP(*(.text.decode_chip))                                     /* 1-Wire, SWD, I3C, src/decode_chip.s */
     KEEP(*(.text.charge_screen))                                   /* charging screen-off, src/charge_screen.s */
     KEEP(*(.text.usercal))                                         /* calibration and shortcuts, src/usercal.s */
     KEEP(*(.text.trend))                                           /* trend page, src/trend.s */
-    KEEP(*(.text.wavefiles))                                       /* waveform files, src/wavefiles.s */
+    KEEP(*(.text.tools))                                           /* tool pages and Tools menu, src/tools.s */
+    KEEP(*(.text.meterbox))                                        /* meter box on the scope, src/meterbox.s */
+    KEEP(*(.text.view))                                            /* view engine, src/view.s */
+    KEEP(*(.text.zoom))                                            /* zoom view, src/zoom.s */
+    KEEP(*(.text.trigger2))                                        /* software triggers, src/trigger2.s */
+    KEEP(*(.text.eye))                                             /* eye diagram, src/eye.s */
+    KEEP(*(.text.toolmath))                                        /* float helpers of the tools, src/toolmath.s */
+    KEEP(*(.text.sweep))                                           /* measuring core, src/sweep.s */
+    KEEP(*(.text.bode))                                            /* Bode plot, src/bode.s */
+    KEEP(*(.text.esr))                                             /* capacitor ESR, src/esr.s */
+    KEEP(*(.text.uartsend))                                        /* UART send, src/uartsend.s */
+    KEEP(*(.text.wavefiles))                                      /* waveform files, src/wavefiles.s */
     KEEP(*(.rodata.boot_install))                                  /* starter and slot images */
     app_image_end = .;
   } > FLASH

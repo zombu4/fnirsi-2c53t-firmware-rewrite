@@ -1,4 +1,5 @@
-@ servo.s - RC servo PWM decoder (oscilloscope menu item "Decode", entry "Servo PWM").
+@ servo.s - RC servo PWM decoder (oscilloscope menu item "Tools", category "Chip bus", entry
+@ "Servo PWM"; the menu is in tools.s).
 @ Part of the FNIRSI 2C53T firmware rewrite (hand-written Thumb-2 assembly).
 @
 @ The osc task reads the raw ring of the selected channel (1024 bytes at 0x200006a8 / 0x20000aa8) when
@@ -12,8 +13,6 @@
 	.thumb
 
 	.include "src/parts/reserved_ram.inc"
-
-	.equ	DECODE_ENTRIES,	6		@ values of the "Decode" submenu
 
 	.section .text.servo,"ax",%progbits
 	.p2align 2
@@ -342,11 +341,16 @@ servo_line:
 	add	sp, #0x14
 	pop.w	{r4, r5, r8, r9, r10, r11, pc}
 
-@ draws the text in 0x20008360 at (0xa8, r0, 0x8c, 0x10), colour 0xffff, flag 0.
+@ draws the text in 0x20008360 at (0xa8, r0, 0x8c, 0x10), colour 0xffff, flag 0; 0x30 lower while the
+@ meter box is shown (meterbox.s).
 .Lsl_text:
 	push	{r4, lr}
 	sub	sp, #0x10
 	mov	r4, r0
+	bl	meterbox_shown			@ the box over this corner?
+	cmp	r0, #0
+	it	ne
+	addne	r4, #0x30			@ below it
 	movw	r0, #0x8360
 	movt	r0, #0x2000
 	movw	r1, #0x10e4
@@ -366,122 +370,5 @@ servo_line:
 	pop	{r4, pc}
 	.size	servo_line, . - servo_line
 
-@ ----------------------------------------------------------------------------
-@ servo_panel - the "Decode" submenu (state 9, item 8), six rows 0x23 apart from y 0x1e: values
-@ 0 "Servo PWM", 1 "S.Port", 2 "M-Bus", 3 "PROFIBUS CH1", 4 "PROFIBUS CH1-CH2" (src/decode.s),
-@ each marked when on, and 5 "Trend view" (src/trend.s). The row of the value is selected while the
-@ submenu is open. No parameters, no return value. Called by draw_panels_by_selector_20001062
-@ (ui_pages_73.s).
-@ ----------------------------------------------------------------------------
-	.p2align 2
-	.global	servo_panel
-	.thumb_func
-	.type	servo_panel, %function
-servo_panel:
-	push	{r4, r5, r6, lr}
-	ldr	r0, =0x20001061			@ sub, item, value bytes
-	movs	r4, #0xFF			@ r4 = selected value, 0xFF none
-	ldrb	r1, [r0]
-	cbz	r1, 1f
-	ldrb	r4, [r0, #2]
-1:	ldr	r0, =V3 + V3_SERVO
-	ldrb	r6, [r0]			@ r6 = decoder on
-	movs	r5, #0				@ r5 = row
-2:	movs	r1, #0
-	cmp	r4, r5
-	it	eq
-	moveq	r1, #1
-	movs	r2, #0
-	cmp	r5, #DECODE_ENTRIES - 1		@ Trend view has no mark
-	beq	3f
-	adds	r0, r5, #1
-	cmp	r6, r0
-	it	eq
-	moveq	r2, #1
-3:	ldr	r3, =decode_labels
-	ldr	r3, [r3, r5, lsl #2]
-	movs	r0, #0x23
-	muls	r0, r5, r0
-	adds	r0, #0x1e
-	movt	r0, #0x70			@ label box width
-	bl	menu_row
-	adds	r5, #1
-	cmp	r5, #DECODE_ENTRIES
-	blo	2b
-	pop	{r4, r5, r6, pc}
-	.size	servo_panel, . - servo_panel
-
-@ ----------------------------------------------------------------------------
-@ decode_apply - key 15 in the open Decode submenu (ui_keys_66.s): runs the entry of the value
-@ 0x20001063 through the table decode_entries. Output: r0 = 1 the menu is to be repainted, 0 the
-@ page changed (or the value has no entry). Keeps r4..r11.
-@ ----------------------------------------------------------------------------
-	.p2align 2
-	.global	decode_apply
-	.thumb_func
-	.type	decode_apply, %function
-decode_apply:
-	ldr	r0, =0x20001063
-	ldrb	r0, [r0]
-	cmp	r0, #DECODE_ENTRIES
-	bhs	1f
-	ldr	r1, =decode_entries
-	ldr	r1, [r1, r0, lsl #2]
-	bx	r1
-1:	movs	r0, #0
-	bx	lr
-
-	.thumb_func
-	.type	dec_servo, %function
-dec_servo:
-	push	{r4, lr}
-	bl	servo_toggle
-	movs	r0, #1
-	pop	{r4, pc}
-
-	.thumb_func
-	.type	dec_sport, %function
-dec_sport:
-	movs	r0, #2
-	b	dec_bus
-	.thumb_func
-	.type	dec_mbus, %function
-dec_mbus:
-	movs	r0, #3
-	b	dec_bus
-	.thumb_func
-	.type	dec_pb1, %function
-dec_pb1:
-	movs	r0, #4
-	b	dec_bus
-	.thumb_func
-	.type	dec_pbd, %function
-dec_pbd:
-	movs	r0, #5
-	.thumb_func
-dec_bus:
-	push	{r4, lr}
-	bl	decode_select
-	movs	r0, #1
-	pop	{r4, pc}
-
-	.thumb_func
-	.type	dec_trend, %function
-dec_trend:
-	push	{r4, lr}
-	bl	trend_enter
-	movs	r0, #0
-	pop	{r4, pc}
-
-	.p2align 2
-decode_entries:				@ one function per value, DECODE_ENTRIES of them
-	.word	dec_servo, dec_sport, dec_mbus, dec_pb1, dec_pbd, dec_trend
-decode_labels:				@ the panel's row texts, by value
-	.word	t_servo_pwm, dec_t_sport, dec_t_mbus, dec_t_pb1, dec_t_pbd, dec_t_trend
 	.ltorg
-dec_t_sport:	.asciz	"S.Port"
-dec_t_mbus:	.asciz	"M-Bus"
-dec_t_pb1:	.asciz	"PROFIBUS CH1"
-dec_t_pbd:	.asciz	"PROFIBUS CH1-CH2"
-dec_t_trend:	.asciz	"Trend view"
 	.p2align 2

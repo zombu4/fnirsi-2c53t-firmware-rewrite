@@ -5,6 +5,8 @@
 	.fpu fpv4-sp-d16
 	.thumb
 
+	.include "src/parts/reserved_ram.inc"	@ HEAP2_LOW, HEAP2_HIGH
+
 @ ----------------------------------------------------------------------------
 @ init_alloc_table - Param r0 = index; no return value.
 @ Clears 0x2bc0 bytes (0x15e0 halfword entries) at the table pointer word read
@@ -40,9 +42,9 @@ init_alloc_table:
 @ allocation table.
 @ Counts the nonzero halfword entries among the 0x15e0 entries of the table
 @ whose base is the word at 0x2000107c + 4*index (loop of 0x1c entries per
-@ pass, 0x15e0 down by 0x1c) and returns
-@ (count*1000*0x5d9f7391 >> 32 & 0x7ffffff) >> 11, which is count*1000/0x15e0
-@ (reciprocal multiply), i.e. used units per thousand.
+@ pass, 0x15e0 down by 0x1c) and returns count*1000/0x1590, 1000 when every unit
+@ that can be handed out is used (V1.4.22; entries 0x1590..0x15df are never
+@ written by the allocator, so they stay 0 after the clear at init).
 @ ----------------------------------------------------------------------------
 	.section .text.alloc_table_used_permille,"ax",%progbits
 	.global alloc_table_used_permille
@@ -172,11 +174,9 @@ alloc_table_used_permille:
 	subs	r2, #0x1c
 	bne.w	.L0803ab4c
 	mov.w	r1, #0x3e8
-	muls	r0, r1, r0
-	movw	r1, #0x7391
-	movt	r1, #0x5d9f
-	umull	r0, r1, r0, r1
-	ubfx	r0, r1, #0xb, #0x10
+	muls	r0, r1, r0		@ used entries * 1000 (the entries from 0x1590 up stay 0)
+	movw	r1, #0x1590		@ V1.4.22: the units that can be handed out (V1.2.0 divided by 0x15e0)
+	udiv	r0, r0, r1		@ 1000 when every allocatable unit is used
 	bx	lr
 	.short	0x0000			@ padding
 
@@ -236,11 +236,13 @@ free_units_of_32_bytes:
 @ Writes the unit count into every entry of the run and returns the word
 @ stored at 0x20001078 plus index*0x20, index = lowest entry of the run
 @ (0x0803aeec..0x0803aef0).
-@ This rewrite (design r2 2.0): the scan starts at byte offset 0x2b9e (entry 0x15cf) with the
-@ counter at 0x15c0, 349 passes, 0x15d0 entries; the run found always lies at or below the start
-@ entry, so the units 0x15d0..0x15df (0x20033DC0..0x20033FBF with pool base 0x200083C0) are never
-@ handed out. They hold the screenshot list, the gallery marks and the V2 variables
-@ (src/parts/reserved_ram.inc). The pass counting and the index arithmetic are unchanged.
+@ This rewrite (design r2 2.0, V1.4.22): the scan starts at byte offset 0x2b1e (entry 0x158f) with the
+@ counter at 0x1580, 345 passes, 0x1590 entries; the run found always lies at or below the start
+@ entry, so the units 0x1590..0x15df (0x200335C0..0x20033FBF with pool base 0x200083C0) are never
+@ handed out. Units 0x1590..0x15af are the second region of the kernel heap (heap_init_free_list),
+@ units 0x15b0..0x15cf hold the stack of the USB jobs, units 0x15d0..0x15df the screenshot list, the
+@ gallery marks and the V2..V4 variables (src/parts/reserved_ram.inc). The pass counting and the index
+@ arithmetic are unchanged.
 @ ----------------------------------------------------------------------------
 @ This rewrite: the allocation runs with interrupts masked (PRIMASK saved and restored), so a task
 @ switch cannot fall between the scan for a free run and the writing of its unit counts. V1.2.0 had
@@ -286,9 +288,9 @@ alloc_units_body:
 	it	ne
 	addne.w	r1, r2, r4, lsr #0x5	@ r1 = units needed (size rounded up to 32 bytes)
 	ldr.w	r12, [r8, #0xc]		@ table base
-	movw	r2, #0x2b9e			@ V1.2.0: 0x2bbe (entry 0x15df); see the header
+	movw	r2, #0x2b1e			@ V1.2.0: 0x2bbe (entry 0x15df); see the header
 	add.w	r4, r12, r2
-	movw	r2, #0x15c0			@ V1.2.0: 0x15d0
+	movw	r2, #0x1580			@ V1.2.0: 0x15d0
 .L0803ad40:
 	ldrh	r7, [r4, #0x0]
 	cmp	r7, #0x0
@@ -522,6 +524,11 @@ free_task_memory:
 @ 0x20006334 = 0x1ff0 (minimum free ever), 0x20006328 = 0x1ff0 (free bytes),
 @ byte 0x20006324 = 1 (allocated-bit flag), 0x20006320 = 0x20008330 (end marker
 @ pointer).
+@ This rewrite (V1.4.22, larger task stacks): a second region HEAP2_LOW..HEAP2_HIGH (parts/reserved_ram.inc,
+@ units the allocator never hands out) is linked behind the first block and the end marker moves to its
+@ last 8 bytes, so the list stays in address order. The first block is unchanged (no block of it ever ends
+@ at the second region, so none merges across the gap). Free and minimum free gain the second block's size.
+@ Changes r0-r2 and the flags, as before.
 @ ----------------------------------------------------------------------------
 	.section .text.heap_init_free_list,"ax",%progbits
 	.global heap_init_free_list
@@ -603,6 +610,28 @@ heap_init_free_list:
 	movt	r0, #0x2000
 	movs	r1, #0x1
 	strb	r1, [r0, #0x0]		@ allocated-bit flag
+	movw	r0, #:lower16:(HEAP2_HIGH - 8)	@ the new end marker
+	movt	r0, #:upper16:(HEAP2_HIGH - 8)
+	movs	r1, #0
+	str	r1, [r0, #0x0]		@ marker next = 0
+	str	r1, [r0, #0x4]		@ marker size = 0
+	movw	r1, #0x6320
+	movt	r1, #0x2000
+	str	r0, [r1, #0x0]		@ end marker pointer
+	movw	r1, #:lower16:HEAP2_LOW	@ the second block
+	movt	r1, #:upper16:HEAP2_LOW
+	str	r0, [r1, #0x0]		@ its next = the marker
+	subs	r0, r0, r1		@ its size
+	str	r0, [r1, #0x4]		@ second block size
+	movw	r2, #0x6340
+	movt	r2, #0x2000
+	str	r1, [r2, #0x0]		@ first block next = second block
+	movw	r2, #0x6328
+	movt	r2, #0x2000
+	ldr	r1, [r2, #0x0]		@ free bytes of the first block
+	add	r1, r0
+	str	r1, [r2, #0x0]		@ free bytes of both
+	str	r1, [r2, #0xc]		@ minimum free ever (0x20006334)
 	add	sp, #0x10
 	bx	lr
 	.short	0x0000			@ padding

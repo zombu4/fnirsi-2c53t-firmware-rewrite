@@ -1397,6 +1397,9 @@ usercal_action:
 6:	subs	r4, #18				@ waveform 0..12
 	cmp	r4, #12
 	bhi	9f
+	bl	tool_gen_owned			@ tools.s: the open tool drives the generator?
+	cmp	r0, #0
+	bne	9f				@ yes: the shortcut does nothing
 	ldr	r0, =GEN_SHAPE
 	strb	r4, [r0]
 	ldr	r0, =SET_ITEM			@ first row shown of the generator list
@@ -1574,6 +1577,9 @@ usercal_text:
 	.type	usercal_format_counts, %function
 usercal_format_counts:
 	push	{r4, lr}
+	sub	sp, #8				@ [sp] = the format's %s argument
+	ldr	r4, =uc_t_empty			@ no unit here
+	str	r4, [sp]
 	ldr	r2, =d_0804c3f0
 	ldr	r4, [r2, r1, lsl #2]
 	bl	float_to_double
@@ -1583,6 +1589,7 @@ usercal_format_counts:
 	mov	r1, r4
 	bl	format_to_buffer_080073b4
 	ldr	r0, =PATH_BUF
+	add	sp, #8
 	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
@@ -2056,6 +2063,7 @@ uc_t_p2:	.asciz	"CAL P2"
 uc_t_raw:	.asciz	"raw"
 uc_t_ref:	.asciz	"ref"
 uc_t_step:	.asciz	"step"
+uc_t_empty:	.asciz	""
 uc_t_cal:	.asciz	"CAL"
 uc_t_calibrate:	.asciz	"Calibrate"
 uc_t_resetall:	.asciz	"Reset all"
