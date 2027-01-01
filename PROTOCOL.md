@@ -65,7 +65,9 @@ meter ignores keys (autoset or auto-correction running, a screenshot being saved
 job is not run and the answer is status 4. Values are reached by pressing the step keys until the
 value matches (the selection on the scope page is moved there with key 5, as a user would). Scope
 menu entries (channel on / off, probe, coupling, FFT, trigger mode / edge / source) are applied
-through the menu's own handler, then the scope page is redrawn completely.
+through the menu's own handler, then the scope page is redrawn completely. Cursors -> Track and
+Decode -> Servo PWM (V1.4.20) have no command of their own; they are reached with KEY codes, as
+on the meter.
 
 ### 4.1 Device
 

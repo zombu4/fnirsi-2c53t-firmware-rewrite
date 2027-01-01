@@ -595,6 +595,7 @@
 	ldrb.w	r0, [r10, #0xf68]
 	cmp	r0, #2
 	bne.n	.L080224d4
+	bl	cursor_track		@ Y1 / Y2 on the trace while Track is on (cursor_track.s)
 	movw	r0, #0x2d6c
 	movt	r0, #0x2000
 	movs	r1, #3

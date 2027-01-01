@@ -41,8 +41,26 @@ All user-interface pictures: [docs/screenshots/ui_pictures.png](docs/screenshots
 
 ### Application
 
-- Runs on the meter as assembly firmware (About shows **V1.4.19**). It started as a byte-identical
+- Runs on the meter as assembly firmware (About shows **V1.4.20**). It started as a byte-identical
   port of the vendor application V1.2.0 and is now developed on its own.
+- **Diode test** (V1.4.20, `src/diode.s`): beeps once when a diode is connected (the first reading
+  after two or more open readings), at the fixed continuity level, whatever the sound setting; the
+  reading is coloured by its forward voltage: red below 150 mV (short), yellow up to 450 mV
+  (Schottky, also germanium), green up to 900 mV (silicon), blue above (LED or series), 10 mV
+  hysteresis.
+- **Meter redraw** (V1.4.20, `src/misc_40.s`): the gauge and the statistics panel are posted to the
+  display only when their values changed.
+- **Cursor tracking** (V1.4.20, `src/cursor_track.s`): oscilloscope Cursors -> Track, with the
+  X1-X2 cursors on (not in X-Y), puts Y1 / Y2 on the trace of the selected channel at X1 / X2
+  (limited to -100..+100), with the Y lines and readouts; the cursor keys keep moving X1 / X2, and
+  Y values set by hand are replaced at the next pass. Not saved.
+- **Servo PWM decoder** (V1.4.20, `src/servo.s`): oscilloscope menu -> Decode -> Servo PWM shows the
+  pulse width, the position (-100..+100 for 1000..2000 us) and the min / max width at time bases
+  200 us..5 ms per division, and the frame rate at 1, 2 and 5 ms, while the scope runs (not stopped,
+  Single or X-Y). The width is counted in whole samples: 8, 20, 40, 80 or 200 us by time base, so at
+  5 ms the position moves in steps of 40; 1 ms or faster is advised. "--" means less than 12 counts
+  of signal, no complete pulse, or a width outside 500..2500 us. Not saved; set by keys only (the USB
+  channel has no command for it, nor for Track).
 - **Remembers where you were** (V1.4.19): Settings -> Startup on Boot has a "Last used" choice that
   opens the instrument (multimeter, oscilloscope or signal generator) used last before power-off; the
   multimeter returns to its last function every time it is entered. Kept in 16 spare bytes of the

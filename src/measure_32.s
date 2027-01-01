@@ -800,7 +800,8 @@ compute_spectrum_bytes:
 @ only while the incremented count is <= 2, otherwise x is divided by 1000.0
 @ twice in that step and the count stays; the loop ends when x < 1000.0; byte
 @ 0x20000356 is 0 first; then stores float(x) in 0x2000034c.
-@ If bit 1 of byte 0x20000332 is set: with idx = byte 0x2000010e, a =
+@ If bit 1 of byte 0x20000332 is set, or V3_TRACK is on with bit 0 set (cursor_bits,
+@ src/cursor_track.s): with idx = byte 0x2000010e, a =
 @ float(s16 0x2000032e - signed byte 0x200000fc[idx]) and c = float(s16
 @ 0x20000330 - signed byte 0x200000fc[idx]): 0x20000344 = c, 0x20000348 = a -
 @ c, 0x20000340 = a; each of the three is multiplied by float(table 0x080465c8
@@ -1178,7 +1179,7 @@ fn_08025fc0:
 	bl	double_to_float
 	str.w	r0, [r6, #0x254]
 .L080263ea:
-	ldrb.w	r0, [r6, #0x23a]
+	bl	cursor_bits			@ 0x20000332, bit 1 added while tracking (cursor_track.s)
 .L080263ee:
 	lsls	r0, r0, #0x1e
 	bpl.w	.L080266da

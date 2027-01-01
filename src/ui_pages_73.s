@@ -26,7 +26,10 @@
 @ at (0x79,0x85), label "X-Y" (string at 0x0801573c) at (0xb6,0x85,0x5c,0x22).
 @
 @ case 1: same two panels, 74/75 chosen by bit0 of [0x20000332] (panel 1) and bit1
-@ (panel 2) (77/78 when the bit is clear), labels "X1-X2" and "Y1-Y2".
+@ (panel 2) (77/78 when the bit is clear), labels "X1-X2" and "Y1-Y2"; then the third entry
+@ "Track" (cursor_track_panel, src/cursor_track.s).
+@
+@ case 8: the "Decode" submenu (servo_panel, src/servo.s).
 @
 @ case 2: image at (0x72,0x1b): 82.jpg if [0x20001061]==0, else 86.jpg (84.jpg when
 @ [0x20001063]&0xf==0) (V1.2.0 drew 81 / 85 / 83 for language byte 1). Boxes 08020ce8(x,y,0x36,0x12,0x2965,colour) with colour = halfword at
@@ -100,6 +103,9 @@ draw_panels_by_selector_20001062:
 	movt	r12, #0x2000
 	ldrb.w	r0, [r12, #0xf6a]
 	and	r0, r0, #0xf
+	nop					@ keeps the code after this 4-byte aligned
+	cmp	r0, #8				@ case 8: Decode (src/servo.s)
+	beq.w	.L_panel_decode
 	cmp	r0, #7
 	bhi.w	.L080156de
 	tbh	[pc, r0, lsl #1]
@@ -112,6 +118,9 @@ draw_panels_by_selector_20001062:
 	.short	(.L08013674 - .L08013358)/2
 	.short	(.L080138ae - .L08013358)/2
 	.short	(.L080138f2 - .L08013358)/2
+.L_panel_decode:
+	bl	servo_panel
+	b.w	.L080156de
 .L08013368:
 	movw	r9, #0x8350
 	movt	r9, #0x2000

@@ -611,7 +611,7 @@
 	cmp	r1, #0
 	bne.w	.L0801bdbe
 .L0801bc52:
-	ldrb.w	r0, [r9, #0x23a]
+	bl	cursor_bits			@ 0x20000332, Y1 / Y2 added while tracking (cursor_track.s)
 	movw	r4, #0xf81f
 	lsls	r1, r0, #0x1f
 	bne.n	.L0801bc66
@@ -637,7 +637,7 @@
 	movs	r3, #0xdc
 	str	r4, [sp]
 	bl	fn_0801fea8
-	ldrb.w	r0, [r9, #0x23a]
+	bl	cursor_bits
 	lsls	r1, r0, #0x1e
 	bpl.n	.L0801bc62
 .L0801bc96:
@@ -657,7 +657,7 @@
 	mov	r3, r1
 	str	r4, [sp]
 	bl	draw_line
-	ldrb.w	r0, [r9, #0x23a]
+	bl	cursor_bits
 	cmp	r0, #0
 	beq.n	.L0801bdbe
 .L0801bcce:
@@ -668,7 +668,7 @@
 	bne.n	.L0801bd06
 	b.n	.L0801bcec
 .L0801bcdc:
-	ldrb.w	r0, [r9, #0x23a]
+	bl	cursor_bits
 	add.w	r1, r10, #1
 	add.w	r11, r11, #0xc
 	lsls	r2, r0, #0x1f
@@ -905,6 +905,7 @@
 	adds	r6, #1
 	b.n	.L0801bea4
 .L0801bf8a:
+	bl	servo_line			@ servo decoder's lines while on (servo.s); keeps r4..r11
 	ldrh.w	r1, [r9, #0x2a]
 	ldrb.w	r0, [r9, #0x34]
 	cmp	r1, #0

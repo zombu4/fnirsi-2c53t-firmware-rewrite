@@ -5,6 +5,8 @@
 	.fpu fpv4-sp-d16
 	.thumb
 
+	.include "src/parts/reserved_ram.inc"
+
 @ ----------------------------------------------------------------------------
 @ fn_080098e0 - if byte [0x20001035] != 0: value computation and class selection;
 @ then a case switch on [0x20001025]; then always sends codes to a queue.
@@ -36,18 +38,31 @@
 @   case 6: [0x20001026] = 9 when [0x2000102e] == 2, 8 when == 1,
 @     [0x20001030] = [0x2000102f] + 10
 @   case 7: 0xb when == 2, 10 when == 1, +10
-@ Then always sends 0x1c and 0x1e with queue_send_timeout (08041cf0, timeout -1) to
-@ the queue whose handle is at [0x20002d6c]. Purpose beyond this mechanics not
-@ determined from the code.
+@ Then posts the redraw codes with queue_send_timeout (08041cf0, timeout -1) to
+@ the queue whose handle is at [0x20002d6c]. Two entries mark the call kind in the
+@ byte [sp, #6] of the frame:
+@   fn_080098e0        key handlers: posts (0x1b as above,) 0x1c and 0x1e, and
+@                      invalidates the posted copies (meter_gauge_check);
+@   fn_080098e0_meter  meter task: posts 0x1b / 0x1c only when the reading changed
+@                      (meter_gauge_check); 0x1e comes from meter_panel_post.
 @ ----------------------------------------------------------------------------
 	.section .text.fn_080098e0,"ax",%progbits
 	.global fn_080098e0
 	.thumb_func
 	.type fn_080098e0, %function
 fn_080098e0:
+	movs r0, #0                     @ key handler
+	b.n .Lentry
+	.global fn_080098e0_meter
+	.thumb_func
+	.type fn_080098e0_meter, %function
+fn_080098e0_meter:
+	movs r0, #1                     @ meter task
+.Lentry:
 	push.w {r4, r5, r6, r7, r8, r9, r10, lr}
 	vpush {d8, d9, d10}
 	sub sp, #8
+	strb.w r0, [sp, #6]
 	movw r8, #0xf8
 	movt r8, #0x2000                @ r8 = 0x200000f8 (base of the block at 0x20001035..)
 	ldrb.w r0, [r8, #0xf3d]
@@ -314,31 +329,43 @@ fn_080098e0:
 .L08009ba2:
 	strb.w r0, [r8, #0xf38]
 .L08009ba6:
+	movs r4, #1                     @ auto: 0x1b belongs to this redraw
+	b.n .Lpost_check
+.L08009bba:
+	movs r4, #0
+.Lpost_check:
+	ldrb.w r0, [sp, #6]             @ call kind: 1 meter task, 0 key handler
+	bl meter_gauge_check
+	cbz r0, .Lpost_panel            @ meter frame with the posted reading: no 0x1b / 0x1c
+	cbz r4, .Lpost_gauge
 	movs r1, #0x1b
 	ldr r0, [r5, #0]
 	strb.w r1, [sp, #7]
 	add.w r1, sp, #7
 	mov.w r2, #0xffffffff
 	bl queue_send_timeout
-.L08009bba:
+.Lpost_gauge:
 	movs r1, #0x1c
 	ldr r0, [r5, #0]
-	add.w r4, sp, #7
 	strb.w r1, [sp, #7]
-	mov r1, r4
+	add.w r1, sp, #7
 	mov.w r2, #0xffffffff
 	bl queue_send_timeout
+.Lpost_panel:
+	ldrb.w r0, [sp, #6]
+	cmp r0, #0
+	bne.n .Lpost_done               @ meter task: 0x1e comes from meter_panel_post
 	movs r1, #0x1e
 	ldr r0, [r5, #0]
 	strb.w r1, [sp, #7]
-	mov r1, r4
+	add.w r1, sp, #7
 	mov.w r2, #0xffffffff
 	bl queue_send_timeout
+.Lpost_done:
 	add sp, #8
 	vpop {d8, d9, d10}
 	pop.w {r4, r5, r6, r7, r8, r9, r10, pc}
-	.short 0xbf00                   @ padding
-	.short 0xbf00                   @ padding
+	.p2align 2
 .L08009bf0:
 	.word 0x00000000                @ 1000.0 (double), low word
 	.word 0x408f4000                @ high word
@@ -352,3 +379,104 @@ fn_080098e0:
 	.word 0x447a0000                @ 1000.0f
 .L08009c0c:
 	.word 0x42c80000                @ 100.0f
+
+@ ----------------------------------------------------------------------------
+@ meter_gauge_check - decides whether fn_080098e0 posts the title and gauge redraws (0x1b / 0x1c).
+@ In: r0 = call kind (1 meter task, 0 key handler). Out: r0 = 1 post, 0 skip.
+@ Key handler: clears V3_M_VAL and V3_P_VAL, so the next meter frame posts again; answers 1.
+@ Meter task: answers 0 when V3_M_VAL is 1 and the 20 bytes 0x20001024..0x20001037 equal V3_M_LAST;
+@ otherwise sets V3_M_VAL, copies the bytes to V3_M_LAST and answers 1. V3_M_VAL is set before the
+@ copy: a key call that preempts the copy leaves it 0.
+@ Leaf. Clobbers r1..r3, r12 and the flags; uses no stack.
+@ ----------------------------------------------------------------------------
+	.global meter_gauge_check
+	.thumb_func
+	.type meter_gauge_check, %function
+meter_gauge_check:
+	movw r1, #(V3 & 0xffff)
+	movt r1, #(V3 >> 16)
+	cmp r0, #0
+	bne.n .Lgauge_meter
+	strb r0, [r1, #V3_M_VAL]
+	strb r0, [r1, #V3_P_VAL]
+	movs r0, #1
+	bx lr
+.Lgauge_meter:
+	adds r1, #V3_M_LAST             @ r1 = V3_M_LAST, V3_M_VAL is the byte below it
+	movw r2, #0x1024
+	movt r2, #0x2000                @ r2 = 0x20001024
+	ldrb.w r0, [r1, #(V3_M_VAL - V3_M_LAST)]
+	cmp r0, #1
+	bne.n .Lgauge_store
+	movs r3, #0
+.Lgauge_compare:
+	ldr r0, [r2, r3]
+	ldr.w r12, [r1, r3]
+	cmp r0, r12
+	bne.n .Lgauge_store
+	adds r3, #4
+	cmp r3, #20
+	bne.n .Lgauge_compare
+	movs r0, #0
+	bx lr
+.Lgauge_store:
+	movs r0, #1
+	strb.w r0, [r1, #(V3_M_VAL - V3_M_LAST)]
+	movs r3, #0
+.Lgauge_copy:
+	ldr r0, [r2, r3]
+	str r0, [r1, r3]
+	adds r3, #4
+	cmp r3, #20
+	bne.n .Lgauge_copy
+	movs r0, #1
+	bx lr
+
+@ ----------------------------------------------------------------------------
+@ meter_panel_post - posts the MAX / MEAN / MIN panel redraw (0x1e) for the meter task, called after
+@ the statistics update on both exits of that block in fn_0803dac0 (meter_link_39.s). Posts when
+@ V3_P_VAL is not 1 or the 21 bytes 0x20001040..0x20001054 differ from V3_P_LAST; then V3_P_VAL = 1
+@ (before the copy) and V3_P_LAST takes the bytes. No arguments, no result.
+@ Keeps r4..r11 (the wait loop of fn_0803dac0 needs r4, r6, r7, r11); clobbers r0..r3, r12, flags.
+@ ----------------------------------------------------------------------------
+	.global meter_panel_post
+	.thumb_func
+	.type meter_panel_post, %function
+meter_panel_post:
+	push {r0, lr}                   @ [sp] holds the code sent
+	movw r0, #((V3 + V3_P_LAST) & 0xffff)
+	movt r0, #((V3 + V3_P_LAST) >> 16)
+	movw r1, #0x1040
+	movt r1, #0x2000
+	ldrb.w r3, [r0, #(V3_P_VAL - V3_P_LAST)]
+	cmp r3, #1
+	bne.n .Lpanel_store
+	movs r2, #0
+.Lpanel_compare:
+	ldrb r3, [r1, r2]
+	ldrb.w r12, [r0, r2]
+	cmp r3, r12
+	bne.n .Lpanel_store
+	adds r2, #1
+	cmp r2, #21
+	bne.n .Lpanel_compare
+	pop {r0, pc}
+.Lpanel_store:
+	movs r3, #1
+	strb.w r3, [r0, #(V3_P_VAL - V3_P_LAST)]
+	movs r2, #0
+.Lpanel_copy:
+	ldrb r3, [r1, r2]
+	strb r3, [r0, r2]
+	adds r2, #1
+	cmp r2, #21
+	bne.n .Lpanel_copy
+	movs r3, #0x1e
+	strb.w r3, [sp]
+	movw r0, #0x2d6c
+	movt r0, #0x2000
+	ldr r0, [r0]
+	mov r1, sp
+	mov.w r2, #0xffffffff
+	bl queue_send_timeout
+	pop {r0, pc}

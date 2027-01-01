@@ -5,6 +5,8 @@
 	.fpu fpv4-sp-d16
 	.thumb
 
+	.include "src/parts/reserved_ram.inc"
+
 @ ----------------------------------------------------------------------------
 @ fn_0800df58 - No parameters, no return value; returns at once unless
 @ [0x20001060]==2.
@@ -813,7 +815,8 @@ fn_0800e630:
 @ case 8: nothing (V1.2.0: 0,0x2c, the language page, which is removed)
 @ case 9: 0,0x12,0x13,0x14,9,X
 @ X is 7 when bit7 of the word at 0x40011008 is set, otherwise 10 (cases
-@ 1,2,3,9). Other values send nothing.
+@ 1,2,3,9). Other values send nothing. Case 1 first clears V3_M_VAL and
+@ V3_P_VAL (reserved_ram.inc), so the next meter frame posts its redraws again.
 @ Purpose: sends the message-code list belonging to the current state; the
 @ receiver of queue [0x20002d6c] is not determined from the code.
 @ ----------------------------------------------------------------------------
@@ -897,6 +900,11 @@ send_state_message_sequence:
 	movs r0, #0x11
 	b.n .L08012cbc
 .L080129d6:
+	movw r0, #((V3 + V3_M_VAL) & 0xffff)
+	movt r0, #((V3 + V3_M_VAL) >> 16)
+	movs r1, #0
+	strb r1, [r0]			@ full meter repaint: forget the posted gauge
+	strb r1, [r0, #(V3_P_VAL - V3_M_VAL)]	@ and panel bytes, the next frame posts again
 	movs r1, #0
 	ldr r0, [r5, #0x0]
 	add.w r4, sp, #7

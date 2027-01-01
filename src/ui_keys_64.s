@@ -270,7 +270,7 @@ fn_0800a900:
 	bne.w .L0800b1b2
 	ldrb.w r0, [r6, #0xf6a]
 	and.w r1, r0, #0xf
-	cmp r1, #6
+	cmp r1, #7			@ items 0..8 (V1.2.0 0..7; 8 = Decode, src/servo.s)
 	bhi.w .L0800b1b2
 	adds r1, r0, #1
 	uxtb r2, r1
@@ -867,7 +867,9 @@ fn_0800a900:
 .L0800b1e4:
 	.word 0x40000000, 0x40200000, 0x40000000	@ floats 2.0, 2.5, 2.0 (indexed by counter%3)
 .L0800b1f0:
-	.byte 0x01, 0x01, 0x01, 0x03, 0x03, 0x02, 0x03, 0x08	@ limit table (state 9, indexed by [0x20001062]&0xf)
+	@ limit table (state 9, indexed by [0x20001062]&0xf): highest value [0x20001063]; item 1
+	@ Cursors has X1-X2, Y1-Y2, Track (V1.2.0: limit 1); item 8 Decode has Servo PWM only
+	.byte 0x01, 0x02, 0x01, 0x03, 0x03, 0x02, 0x03, 0x08, 0x00
 
 @ ----------------------------------------------------------------------------
 @ fn_0800b1f8 - No parameters. Function on the state byte [0x20001060]; the

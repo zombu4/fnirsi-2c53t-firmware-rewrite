@@ -48,9 +48,10 @@
 @ Then 0800f154(0x82,0x30,0x3c,0x19, text "HOLD" (literal at 0x080163b0), font
 @ 0x20001174, colour 0x55f when byte 0x20001034 != 0 else 0x18c3, flag 1).
 @ When byte 0x20001036 == 2 and (byte 0x2000102f == 1 or byte 0x2000102d == 1):
-@ 0800f154(0x82,0x44,0x3c,0x10, "%d Hz" of halfword 0x2000103a into 0x20008360,
+@ 0800f154(0x82,0x44,0x3c,0x10, "%d Hz" of halfword 0x20001032 into 0x20008360,
 @ font 0x200010e4, colour 0xffff, flag 1).
-@ Then 0800f154(0x28,0x50,0xf0,0x3f, text, font 0x200011d4, colour 0x55f, flag
+@ Then 0800f154(0x28,0x50,0xf0,0x3f, text, font 0x200011d4, colour from
+@ diode_colour (diode.s: 0x55f, or the diode class colour, also used for the unit), flag
 @ 1): text = word at 0x080163c0 + (byte 0x2000102d - 1)*4 ("AUTO", ".OL", " ",
 @ "CAL", "PAS", "Er1", "Er2", "Er3", "ErC") when byte 0x2000102d != 0; otherwise
 @ when signed byte 0x2000102c <= 4 (unsigned compare) the float 0x20001028
@@ -640,7 +641,7 @@ draw_arc_gauge:
 	movw	r0, #0x11d4
 	movt	r0, #0x2000
 	movs	r7, #1
-	movw	r6, #0x55f
+	bl	diode_colour		@ diode.s: r6 = 0x55f, or the diode class colour
 	strd	r4, r0, [sp]
 	movs	r0, #0x28
 	movs	r1, #0x50

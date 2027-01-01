@@ -192,7 +192,16 @@
 	ldrh.w r0, [r9, r0, lsl #1]
 	movs r7, #1
 	adr.w r1, .L08015338
-	b.n .L08014c4a
+	strd r1, r8, [sp]		@ "Y1-Y2" label as .L08014c4a draws it, then the third
+	str r0, [sp, #8]		@ entry "Track"
+	str r7, [sp, #0xc]
+	movs r0, #0xb6
+	movs r1, #0x85
+	movs r2, #0x5c
+	movs r3, #0x22
+	bl draw_wrapped_text_in_box
+	bl cursor_track_panel
+	b.w .L080156de
 .L08014504:
 	movw r0, #:lower16:t_080bc4af	@ "3:/System file/82.jpg"
 	movt r0, #:upper16:t_080bc4af

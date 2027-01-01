@@ -217,7 +217,7 @@ fn_0800bd60:
 	and.w r0, r3, #0xf
 	cmp r0, #2
 	beq.w .L0800cb24
-	cmp r0, #7
+	cmp r0, #8
 	bhi.w .L0800cb1e
 	tbh [pc, r0, lsl #1]
 .L0800bf56:
@@ -231,6 +231,7 @@ fn_0800bd60:
 	.short (.L0800c702 - .L0800bf56)/2	@ 7 Math (until V1.4.17 the fixed number 0x03d6, V1.2.0's
 						@ distance, which in the moved code landed 8 bytes past the
 						@ case and stored 7, |CH1|, for every choice: issue 1)
+	.short (.L_decode_apply - .L0800bf56)/2	@ 8 Decode: its one entry switches the servo decoder
 .L0800bf66:
 	ldrb.w r1, [r5, #0xf6b]
 	cmp r1, #4
@@ -813,6 +814,8 @@ fn_0800bd60:
 	ldrb.w r0, [r5, #0x23a]
 	cmp r1, #0
 	beq.w .L0800c818
+	cmp r1, #2			@ value 2: Track (src/cursor_track.s)
+	beq.w .L_track_apply
 	lsls r1, r0, #0x1e
 	bmi.w .L0800c870
 	movs r1, #2
@@ -1417,6 +1420,23 @@ fn_0800bd60:
 	movs r0, #0
 	bl save_settings_to_flash
 	.short 0x0000 @ padding, never reached (after the call to a proven no-return function)
+.L_track_apply:				@ Cursors, value 2: toggle V3_TRACK (0x20000332 unchanged), recompute
+	movw r0, #(V3 & 0xffff)
+	movt r0, #(V3 >> 16)
+	ldrb.w r1, [r0, #V3_TRACK]
+	eor r1, r1, #1
+	strb.w r1, [r0, #V3_TRACK]
+	movw r0, #0x2d80		@ give the osc task's semaphore, as the X cursor keys do
+	movt r0, #0x2000		@ (ui_keys_65.s .L0800bb26): its pass runs cursor_track, also stopped
+	ldr.w r0, [r0]			@ wide: these 20 bytes keep the vldr literals below word aligned
+	movs r1, #0
+	movs r2, #0
+	bl queue_send_timeout
+	bl fn_08025fc0
+	b.w .L0800cb1e
+.L_decode_apply:			@ Decode, value 0 (Servo PWM)
+	bl servo_toggle
+	b.w .L0800cb1e
 
 @ ----------------------------------------------------------------------------
 @ fn_0800cb50 - No parameters. r5 = 0x200000f8 throughout.

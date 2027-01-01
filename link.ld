@@ -553,6 +553,9 @@ SECTIONS
     KEEP(*(.text.screenshots))                                     /* screenshot marks SHOT_SEL, src/screenshots.s */
     KEEP(*(.text.settings_record))                                 /* settings record 0x130..0x13F, src/settings_record.s */
     KEEP(*(.text.grid))                                            /* grid brightness, src/grid.s */
+    KEEP(*(.text.diode))                                           /* diode test tone and colour, src/diode.s */
+    KEEP(*(.text.cursor_track))                                /* cursor tracking, src/cursor_track.s */
+    KEEP(*(.text.servo))                                       /* RC servo decoder, src/servo.s */
     KEEP(*(.text.charge_screen))                                   /* charging screen-off, src/charge_screen.s */
     KEEP(*(.rodata.boot_install))                                  /* starter and slot images */
     app_image_end = .;

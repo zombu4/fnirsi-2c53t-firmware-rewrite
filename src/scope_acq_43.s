@@ -657,6 +657,7 @@ fn_08020e98:
 	cmp r1, #1
 	bne.w .L0802425a
 	bl fn_080242ec
+	bl servo_decode		@ complete rings, no new read requested yet (servo.s)
 	ldrb.w r0, [r10, #0x2c]
 	cbnz r0, .L080213a2
 	bl compute_spectrum_bytes

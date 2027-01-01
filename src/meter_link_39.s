@@ -361,9 +361,11 @@ map_masked_byte_to_code:
 @ that writes 0x2000102e and 0x20001027; mode 2 reads 0x2000102e). When
 @ 0x2000102e == 2 and the switch result is 1 (mode 1) or 0 with 0x20001027 == 1
 @ (mode 0), halfword 0x20001032 = byte-swapped halfword read at 0x20004e1b.
-@ Then it calls 080098e0 (fn_080098e0, no arguments set); when the mode is > 8
+@ Then it calls diode_frame (diode.s) and 080098e0 through its meter entry
+@ fn_080098e0_meter (no arguments set); when the mode is > 8
 @ or not in {0,2,8} (bit mask 0x105) and the status byte 0x2000102d is 0 the
-@ following block runs, otherwise the loop restarts at the wait:
+@ following block runs (both of its exits call meter_panel_post, misc_40.s),
+@ otherwise the loop restarts at the wait:
 @  - if the float 0x20001040 is a NaN pattern (|bits| > 0x7f800000) it copies
 @    the bytes 0x2000102c, 0x2000102f, 0x20001030 into three entries each
 @    (0x2000104c/4d/4e, 0x2000104f/50/51, 0x20001052/53/54), the float
@@ -714,6 +716,7 @@ fn_0803dac0:
 	strb.w	r0, [r7, #0xf56]
 	strb.w	r1, [r7, #0xf59]
 	strb.w	r2, [r7, #0xf5c]
+	bl	meter_panel_post	@ misc_40.s: 0x1e when the panel bytes changed
 	b.n	.L0803db04
 .L0803dec0:
 	movw	r6, #0xf8
@@ -937,6 +940,7 @@ fn_0803dac0:
 	add.w	r11, r11, #0x8
 	b.n	.L0803df5c
 .L0803e100:
+	bl	meter_panel_post	@ misc_40.s: 0x1e when the panel bytes changed
 	movw	r11, #0x2d7c
 	movw	r7, #0xf8
 	movw	r6, #0x4e11
@@ -1200,7 +1204,8 @@ fn_0803dac0:
 	lsrs	r0, r0, #0x10
 	strh.w	r0, [r7, #0xf3a]
 .L0803e386:
-	bl	fn_080098e0
+	bl	diode_frame		@ diode.s: diode test tone and class, before the relative step
+	bl	fn_080098e0_meter
 	ldrb.w	r0, [r7, #0xf2d]
 	cmp	r0, #0x8
 	bhi.w	.L0803daf8

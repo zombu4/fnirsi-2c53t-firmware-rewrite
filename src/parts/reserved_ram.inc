@@ -32,6 +32,26 @@
 	.equ	V2_CH_DWTC,	0x24		@ DWT_CTRL at the first pass
 	.equ	V2_CH_BASE,	0x28		@ word: key mask at screen-off (0x2C..0x2F unused)
 
+	.equ	V3,		0x20033F20	@ variables of design r3 (features F1..F4), up to 0x20033FBF:
+	.equ	V3_D_OLN,	0x00		@ F1: consecutive ".OL" diode frames (saturates at 255)
+	.equ	V3_D_ARM,	0x01		@ F1: 1 = next valid diode frame beeps
+	.equ	V3_D_CLS,	0x02		@ F1: diode class 0 none, 1 short, 2 Schottky, 3 silicon, 4 LED / series
+	.equ	V3_M_VAL,	0x03		@ F2: 1 = V3_M_LAST holds the gauge bytes last posted
+	.equ	V3_M_LAST,	0x04		@ F2: 20 bytes, copy of 0x20001024..0x20001037 (to 0x17)
+	.equ	V3_P_VAL,	0x18		@ F2: 1 = V3_P_LAST holds the panel bytes last posted
+	.equ	V3_P_LAST,	0x19		@ F2: 21 bytes, copy of 0x20001040..0x20001054 (to 0x2D)
+	.equ	V3_TRACK,	0x2E		@ F3: 1 = cursor tracking on (not saved)
+	.equ	V3_SERVO,	0x2F		@ F4: 1 = servo decoder on (not saved)
+	.equ	V3_S_OK,	0x30		@ F4: result valid: 0 none ("--"), 1 width only, 2 width and rate
+	.equ	V3_S_WID,	0x32		@ F4: halfword, pulse width in us (rounded to the spacing)
+	.equ	V3_S_RES,	0x34		@ F4: halfword, sample spacing in us
+	.equ	V3_S_RATE,	0x36		@ F4: halfword, frame rate in 0.1 Hz
+	.equ	V3_S_POS,	0x38		@ F4: signed halfword, position -100..+100
+	.equ	V3_S_MIN,	0x3A		@ F4: halfword, smallest width since switched on (us)
+	.equ	V3_S_MAX,	0x3C		@ F4: halfword, largest width since switched on (us)
+	.equ	V3_S_KEY,	0x3E		@ F4: 2 * time base index + channel of the decoded ring
+	.equ	V3_END,		0x3F		@ first unused offset (block ends at 0xA0)
+
 	.equ	REC_OFF,	0x130		@ settings record in the settings page (16 bytes)
 	.equ	REC_MAGIC,	0x52534332	@ "2CSR" little-endian
 	.equ	REC_VERSION,	1

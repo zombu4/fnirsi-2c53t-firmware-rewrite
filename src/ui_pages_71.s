@@ -1345,6 +1345,9 @@ fn_08012d84:
 @ (H+0x3c when D == 5). After each image the text is drawn with
 @ 0800f154(0x18, y, 0x4c, 0x24, text, 0x20001114, 0xffff, 0) with the text
 @ = word H + row - 1 of the English item table d_0804c804 (rows 1..6).
+@ The ninth item, Decode (index 8, this rewrite), can only be the sixth row (H == 3): it has no
+@ picture pair, so 89.jpg is drawn there when D == 5 and nothing otherwise, and its text is
+@ t_decode (the table stays at 8 words, so the fixed rodata does not shift).
 @ ----------------------------------------------------------------------------
 	.section .text.fn_08012de0,"ax",%progbits
 	.p2align 2
@@ -1495,6 +1498,8 @@ fn_08012de0:
 	str r6, [sp, #0xc]
 	movs r6, #0x0
 	bl draw_wrapped_text_in_box
+	cmp r7, #0x3		@ H == 3: row 5 is item 8, Decode
+	beq.n .L_row_decode
 	ldrb.w r0, [r9, #0xf6a]
 	movs r1, #0x44
 	cmp r5, #0x5
@@ -1508,9 +1513,22 @@ fn_08012de0:
 	movs r1, #0x0
 	movs r2, #0xcc
 	bl decode_image_file_with_offset
-	movs r1, #0xcc
 	add.w r0, r11, r7, lsl #2
 	ldr r0, [r0, #0x14]	@ item H+5
+	b.n .L_row_text
+.L_row_decode:			@ no row picture of its own: 89.jpg (108 x 36 highlight) when
+	cmp r5, #0x5		@ selected, else the panel's black
+	bne.n .L_row_name
+	movw r0, #:lower16:t_080bc655
+	movt r0, #:upper16:t_080bc655
+	movs r1, #0x0
+	movs r2, #0xcc
+	bl decode_image_file_with_offset
+.L_row_name:
+	movw r0, #:lower16:t_decode
+	movt r0, #:upper16:t_decode
+.L_row_text:
+	movs r1, #0xcc
 	movs r2, #0x4c
 	strd r0, r8, [sp]
 	movw r0, #0xffff

@@ -604,3 +604,27 @@ t_last_used:	.asciz "Last used"
 	.global startup_texts
 startup_texts:
 	.word	t_080bc220, t_080bcb54, t_080bc225, t_080bcbab, t_last_used	@ None .. Signal Generator, Last used
+
+@ ----------------------------------------------------------------------------
+@ Cursor tracking and servo decoder (src/cursor_track.s, src/servo.s): menu entries, and the formats
+@ of the decoder's lines. t_servo_plus + 1 is the empty string (no sign in front of 0 or of a
+@ negative position). No vendor counterpart.
+@ ----------------------------------------------------------------------------
+	.global t_track
+t_track:	.asciz "Track"
+	.global t_decode
+t_decode:	.asciz "Decode"
+	.global t_servo_pwm
+t_servo_pwm:	.asciz "Servo PWM"
+	.global t_servo_width
+t_servo_width:	.asciz "SERVO %dus +-%dus"
+	.global t_servo_none
+t_servo_none:	.asciz "SERVO --"
+	.global t_servo_plus
+t_servo_plus:	.asciz "+"
+	.global t_servo_pos
+t_servo_pos:	.asciz "%s%d"
+	.global t_servo_rate
+t_servo_rate:	.asciz "%s%d %d.%dHz"
+	.global t_servo_range
+t_servo_range:	.asciz "min %dus max %dus"
