@@ -41,7 +41,8 @@
 	.equ	V3_P_VAL,	0x18		@ F2: 1 = V3_P_LAST holds the panel bytes last posted
 	.equ	V3_P_LAST,	0x19		@ F2: 21 bytes, copy of 0x20001040..0x20001054 (to 0x2D)
 	.equ	V3_TRACK,	0x2E		@ F3: 1 = cursor tracking on (not saved)
-	.equ	V3_SERVO,	0x2F		@ F4: 1 = servo decoder on (not saved)
+	.equ	V3_SERVO,	0x2F		@ F4: decoder on: 0 none, 1 servo PWM, 2 S.Port, 3 M-Bus,
+						@ 4 PROFIBUS CH1, 5 PROFIBUS CH1-CH2 (decode.s; not saved)
 	.equ	V3_S_OK,	0x30		@ F4: result valid: 0 none ("--"), 1 width only, 2 width and rate
 	.equ	V3_S_WID,	0x32		@ F4: halfword, pulse width in us (rounded to the spacing)
 	.equ	V3_S_RES,	0x34		@ F4: halfword, sample spacing in us
@@ -51,6 +52,83 @@
 	.equ	V3_S_MAX,	0x3C		@ F4: halfword, largest width since switched on (us)
 	.equ	V3_S_KEY,	0x3E		@ F4: 2 * time base index + channel of the decoded ring
 	.equ	V3_END,		0x3F		@ first unused offset (block ends at 0xA0)
+
+	.equ	V4,		0x20033F60	@ variables of design r4, 96 bytes up to 0x20033FBF; src/usercal.s
+	.equ	V4_UC_PTR,	0x00		@ word: calibration block (allocated at boot), 0 none
+	.equ	V4_UC_SC,	0x04		@ 7 bytes: shortcut actions, meter 16 20 21 23, generator 16 20 21
+	.equ	V4_UC_DIRTY,	0x0B		@ 1 = USERCAL.BIN to be written
+	.equ	V4_UC_FRESH,	0x0C		@ 1 = this meter frame stored a new number
+	.equ	V4_UC_MARK,	0x0D		@ 1 = a calibration entry corrects the shown reading
+	.equ	V4_CAL,		0x0E		@ calibration mode: 0 off, 1 point 1, 2 point 2
+	.equ	V4_CAL_MSG,	0x0F		@ UC_MSG_* shown in the panel
+	.equ	V4_CAL_EXP,	0x10		@ editor step 10^n counts
+	.equ	V4_CAL_RCNT,	0x11		@ readings in the ring, up to 8
+	.equ	V4_CAL_RIDX,	0x12		@ next ring slot
+	.equ	V4_CAL_OMASK,	0x14		@ halfword: key repeat mask before calibration mode
+	.equ	V4_CAL_EDIT,	0x18		@ signed word: reference in counts of the last place
+	.equ	V4_CAL_RKEY,	0x1C		@ key word of the readings in the ring, -1 none
+	.equ	V4_CAL_PKEY,	0x20		@ key word of point 1, -1 none
+	.equ	V4_CAL_RAW1,	0x24		@ f32: point 1 reading, as shown
+	.equ	V4_CAL_REF1,	0x28		@ f32: point 1 reference, as shown
+	.equ	V4_CAL_LAST,	0x2C		@ f32 bits: last raw reading
+	.equ	V4_TR_PTR,	0x30		@ word: trend block (src/trend.s), 0 none; display task only
+	.equ	V4_TR_ON,	0x34		@ 1 = the trend page is open (UI page 8)
+	.equ	V4_TR_ORIGIN,	0x35		@ page it was opened from: 1, 2 or 3
+	.equ	V4_TR_SUB,	0x36		@ bytes 0x20001061..63 of that page
+	.equ	V4_TR_ITEM,	0x37
+	.equ	V4_TR_VAL,	0x38
+	.equ	V4_TR_SEEN,	0x39		@ 1 = a meter frame arrived since the page opened
+	.equ	V4_TR_REPEAT,	0x3A		@ halfword: key repeat mask before the page opened
+	.equ	V4_TR_FRESH,	0x3C		@ 1 = this meter frame stored a new number
+	.equ	V4_TR_FROZEN,	0x3D		@ 1 = recording frozen (key 15)
+	.equ	V4_TR_CMD,	0x3E		@ 1 = clear the recording (key 7)
+	.equ	V4_TR_LINK,	0x3F		@ 1 = the trend switched the meter link on
+	.equ	V4_TR_SESSION,	0x40		@ 1..255, counted up at every opening
+	.equ	V4_TR_SAVED_A,	0x41		@ scope run flag 0x20000126 before the page opened
+	.equ	V4_TR_SAVED_M,	0x42		@ trigger mode 0x2000010f before the page opened
+	.equ	V4_TR_NOMEM,	0x43		@ session in which the block could not be taken
+	.equ	V4_WV_CACHE,	0x44		@ word: 100 halfwords of the loaded wave file (src/wavefiles.s)
+	.equ	V4_WV_NAMES,	0x48		@ word: name block, 0 none; display task only
+	.equ	V4_WV_COUNT,	0x4C		@ wave files listed, 0..32
+	.equ	V4_WV_LOADED,	0x4D		@ waveform (13..44) the cache holds, 0 none
+	.equ	V4_WV_ASK,	0x4E		@ WV_ASK_*: delete question of the waveform list
+	.equ	V4_WV_MSG,	0x4F		@ WV_MSG_* shown over the list, 0 none
+	.equ	V4_WV_IDX,	0x50		@ file index to delete, WV_IDX_ALL all
+	.equ	V4_DC_BUSY,	0x51		@ 1 = the display task reads the decoder block (src/decode.s)
+	.equ	V4_DC_SEQ,	0x52		@ counted at every published result, bit 0 = its area
+	.equ	V4_DC_EPOCH,	0x53		@ counted at every decoder selection: older results are void
+	.equ	V4_DC_PTR,	0x54		@ word: decoder block, 0 none; taken and freed by the osc task
+	.equ	V4_DC_NOMEM,	0x58		@ 1 = the block could not be taken since the selection
+	.equ	V4_END,		0x59		@ first unused offset (the block ends at 0x60)
+	.equ	WV_CODE_DELETE,	49		@ display queue code: delete the asked wave files
+	.equ	WV_ASK_ONE,	1
+	.equ	WV_ASK_ALL,	2
+	.equ	WV_ASK_BUSY,	3
+	.equ	WV_IDX_ALL,	0xFF
+	.equ	WV_MSG_DRIVE,	1		@ wave list messages
+	.equ	WV_MSG_BAD,	2
+	.equ	WV_MSG_DELETE,	3
+	.equ	WV_MSG_NOMEM,	4
+	.equ	WV_MSG_READ,	5
+	.equ	WV_MSG_LAST,	5
+	.equ	TR_CODE_SYNC,	48		@ display queue code: trend block taken / freed / page drawn
+	.equ	TR_WAIT_TICKS,	20		@ display queue wait while the trend page is open
+	.equ	ACT_TREND,	31		@ shortcut action "Trend view"
+
+	.equ	UC_CODE_DRAW,	45		@ display queue codes: calibration panel
+	.equ	UC_CODE_SAVE,	46		@ write USERCAL.BIN when changed
+	.equ	UC_CODE_SHOT,	47		@ save the screen as a BMP
+	.equ	UC_MSG_KEYS,	0		@ calibration panel messages
+	.equ	UC_MSG_WAIT,	1
+	.equ	UC_MSG_STORED,	2
+	.equ	UC_MSG_RANGE,	3
+	.equ	UC_MSG_CHANGED,	4
+	.equ	UC_MSG_CLOSE,	5
+	.equ	UC_MSG_POINT1,	6
+	.equ	UC_MSG_RESET,	7
+	.equ	UC_MSG_FULL,	8
+	.equ	UC_MSG_NONUM,	9
+	.equ	UC_MSG_LAST,	9
 
 	.equ	REC_OFF,	0x130		@ settings record in the settings page (16 bytes)
 	.equ	REC_MAGIC,	0x52534332	@ "2CSR" little-endian

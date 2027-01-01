@@ -41,7 +41,7 @@ All user-interface pictures: [docs/screenshots/ui_pictures.png](docs/screenshots
 
 ### Application
 
-- Runs on the meter as assembly firmware (About shows **V1.4.20**). It started as a byte-identical
+- Runs on the meter as assembly firmware (About shows **V1.4.21**). It started as a byte-identical
   port of the vendor application V1.2.0 and is now developed on its own.
 - **Diode test** (V1.4.20, `src/diode.s`): beeps once when a diode is connected (the first reading
   after two or more open readings), at the fixed continuity level, whatever the sound setting; the
@@ -50,6 +50,31 @@ All user-interface pictures: [docs/screenshots/ui_pictures.png](docs/screenshots
   hysteresis.
 - **Meter redraw** (V1.4.20, `src/misc_40.s`): the gauge and the statistics panel are posted to the
   display only when their values changed.
+- **Software calibration** (V1.4.21, `src/usercal.s`): Settings -> Calibration -> Calibrate opens
+  the multimeter in calibration mode. For the function and range shown, apply a known value, enter it
+  with the value and digit keys and store the point (the mean of 8 readings); a second point gives a
+  gain as well as an offset. Each function, AC / DC, unit and decimal places (range) has its own
+  correction: gain 0.9..1.1, offset at most 1000 counts of the last digit; "CAL" shows on the meter
+  while one is in use. Reset per entry in calibration mode, or Settings -> Calibration -> Reset all
+  (the item opens with Calibrate selected; Reset all has to be chosen). Sharing the drive over USB
+  ends calibration mode.
+  Kept in `2:/Settings/USERCAL.BIN`; the factory calibration in the settings page is never written.
+  Also over USB (USERCAL_GET / _SET / _RESET, PROTOCOL.md).
+- **Shortcuts** (V1.4.21, `src/usercal.s`): Settings -> Shortcuts gives each long press that does
+  nothing today on the multimeter page (the long forms of four keys) and the generator page (three
+  keys) an action: screenshot, trend view, relative, hold, calibration, a meter function, or a
+  generator waveform. Long HOLD on the multimeter page opens the trend view unless changed.
+- **Trend view** (V1.4.21, `src/trend.s`): meter reading, CH1 and CH2 recorded over time (minimum, maximum
+  and average per column; the columns start at one second each and double as they fill). Long press
+  HOLD on the meter page, or oscilloscope menu -> Decode -> Trend view. HOLD freezes, REL clears.
+  Not saved.
+- **Wave files** (V1.4.21, `src/wavefiles.s`): `*.CSV` files in `2:/Waveform` are listed on the signal
+  generator page after the 13 built-in waveforms (at most 32). One number per line (sign, decimal
+  point, exponent; blank and `#` lines skipped; of a line with commas the first column), 2 to 4096
+  values, at most 256 KB; they are resampled to the 100-point output table, scaled from minimum to
+  maximum and then by the amplitude. With the list selected, key 6 deletes the selected file and
+  key 5 all listed files, each after a question. Refused while a computer has the drive. A file
+  selection is not kept over power-off (Sine at the next start).
 - **Cursor tracking** (V1.4.20, `src/cursor_track.s`): oscilloscope Cursors -> Track, with the
   X1-X2 cursors on (not in X-Y), puts Y1 / Y2 on the trace of the selected channel at X1 / X2
   (limited to -100..+100), with the Y lines and readouts; the cursor keys keep moving X1 / X2, and
@@ -61,6 +86,17 @@ All user-interface pictures: [docs/screenshots/ui_pictures.png](docs/screenshots
   5 ms the position moves in steps of 40; 1 ms or faster is advised. "--" means less than 12 counts
   of signal, no complete pulse, or a width outside 500..2500 us. Not saved; set by keys only (the USB
   channel has no command for it, nor for Track).
+- **Serial bus decoders** (V1.4.21, `src/decode.s`): oscilloscope menu -> Decode -> S.Port, M-Bus,
+  PROFIBUS CH1 or PROFIBUS CH1-CH2; one decoder at a time, on every running capture and on a Single
+  capture (time bases up to 20 ms per division, not in X-Y). Telegrams are listed over the traces
+  with checksum, parity, framing and cut marks. S.Port: 57600 8N1, inverted, on the selected
+  channel. M-Bus: 300 to 9600 8E1 on the selected channel; master requests are seen on the bus
+  voltage, meter replies across a resistor in series; the polarity follows the idle level. The probe
+  ground joins the M-Bus to the instrument (and to a computer on USB). PROFIBUS: 9.6 k to 12 M
+  8E1, CH1 to line B with the ground on the bus reference, or CH1 (line B) minus CH2 (line A). The
+  M-Bus and PROFIBUS rates are found from the capture ("rate?" when two fit alike); under 4 samples
+  per bit the time base needed is named. The sample spacing is the firmware's own time mapping and
+  has not been checked against the meter. Not saved.
 - **Remembers where you were** (V1.4.19): Settings -> Startup on Boot has a "Last used" choice that
   opens the instrument (multimeter, oscilloscope or signal generator) used last before power-off; the
   multimeter returns to its last function every time it is entered. Kept in 16 spare bytes of the

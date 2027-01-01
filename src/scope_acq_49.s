@@ -961,6 +961,7 @@ fn_0803e454:
 	vmov	r1, s0
 	strb.w	r1, [r9, #0x5af]
 .L0803ec2e:
+	bl	trend_roll		@ trend.s: the new roll samples (keeps r0..r3, r12)
 	ldrh.w	r1, [r9, #0xdb6]
 	movw	r2, #0x12d
 	cmp	r1, r2

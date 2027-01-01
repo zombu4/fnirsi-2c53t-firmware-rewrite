@@ -142,8 +142,9 @@ fn_0800a900:
 	cmp r0, #0
 	bne.w .L0800b1b2
 	ldrb.w r0, [r6, #0xe59]
-	cmp r0, #0xb
+	bl wave_cmp_next	@ against 11 + wave files (wavefiles.s; changes r1)
 	bhi.w .L0800b1b2
+	nop			@ keeps the literal pools of this function aligned
 	ldrb.w r1, [r6, #0xf6a]
 	adds r0, #1
 	adds r2, r1, #5
@@ -191,8 +192,8 @@ fn_0800a900:
 	cmp r0, #0
 	bne.w .L0800b1b2
 	ldrb.w r0, [r6, #0xf6a]
-	and.w r1, r0, #0xf		@ system settings item 0..5
-	cmp r1, #4			@ item 5 (Factory Reset) is the last
+	and.w r1, r0, #0xf		@ system settings item 0..7
+	cmp r1, #6			@ item 7 (Shortcuts) is the last
 	bhi.w .L0800b1b2
 	adds r1, r0, #1
 	uxtb r2, r1
@@ -858,18 +859,20 @@ fn_0800a900:
 	@ limit table (state 4, indexed by the system settings item [0x20001062]&0xf):
 	@ highest value [0x20001063] of item 0 Sound and light (rows 0 sound / 1 backlight /
 	@ 2 grid brightness), 1 Startup on Boot (5 choices, 4 = Last used), 2 Auto Shutdown
-	@ (4 choices), 3 USB Sharing, 4 About, 5 Factory Reset (2 buttons); bytes 6, 7 belong
-	@ to no item (V1.2.0 had the language item 0, limit 1, in front; its bytes 0 and 1 were
-	@ 1 and 3: the grid row and "Last used" are this firmware's, design r2 2.4 / 2.6)
-	.byte 0x02, 0x04, 0x03, 0x00, 0x00, 0x01, 0x00, 0x00
+	@ (4 choices), 3 USB Sharing, 4 About, 5 Factory Reset (2 buttons), 6 Calibration
+	@ (rows Calibrate / Reset all), 7 Shortcuts (7 rows). (V1.2.0 had the language item 0,
+	@ limit 1, in front; its bytes 0 and 1 were 1 and 3: the grid row and "Last used" are
+	@ this firmware's, design r2 2.4 / 2.6; items 6 and 7 are design r4.)
+	.byte 0x02, 0x04, 0x03, 0x00, 0x00, 0x01, 0x01, 0x06
 .L0800b1e0:
 	.word 0x43480000	@ float 200.0
 .L0800b1e4:
 	.word 0x40000000, 0x40200000, 0x40000000	@ floats 2.0, 2.5, 2.0 (indexed by counter%3)
 .L0800b1f0:
 	@ limit table (state 9, indexed by [0x20001062]&0xf): highest value [0x20001063]; item 1
-	@ Cursors has X1-X2, Y1-Y2, Track (V1.2.0: limit 1); item 8 Decode has Servo PWM only
-	.byte 0x01, 0x02, 0x01, 0x03, 0x03, 0x02, 0x03, 0x08, 0x00
+	@ Cursors has X1-X2, Y1-Y2, Track (V1.2.0: limit 1); item 8 Decode has Servo PWM, S.Port, M-Bus,
+	@ PROFIBUS CH1, PROFIBUS CH1-CH2, Trend view
+	.byte 0x01, 0x02, 0x01, 0x03, 0x03, 0x02, 0x03, 0x08, 0x05
 
 @ ----------------------------------------------------------------------------
 @ fn_0800b1f8 - No parameters. Function on the state byte [0x20001060]; the

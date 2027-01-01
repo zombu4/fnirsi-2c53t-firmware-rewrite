@@ -133,6 +133,7 @@ serial_device_interface_init:
 	LOCKED	dir_read_entry
 	LOCKED	dir_create
 	LOCKED	path_delete
+	LOCKED	path_delete_at
 	LOCKED	fat_sync_volume
 	LOCKED	object_release
 	LOCKED	filesystem_startup_setup

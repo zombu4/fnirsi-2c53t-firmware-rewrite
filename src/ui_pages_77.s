@@ -10,7 +10,8 @@
 @ half of the system settings page for the selected menu item: switch on
 @ (byte 0x20001062 & 0xf) = item 0..5 (the menu of draw_six_row_list: 0 Sound
 @ and light, 1 Startup on Boot, 2 Auto Shutdown, 3 USB Sharing, 4 About,
-@ 5 Factory Reset); values 6..15 return immediately. V1.2.0 had a language item
+@ 5 Factory Reset); items 6 Calibration and 7 Shortcuts are drawn by
+@ usercal_settings_draw (usercal.s), values 8..15 draw nothing. V1.2.0 had a language item
 @ in front (its case 0, two rows "中文" / "English"); it is removed and the
 @ other cases are numbered one lower. All texts are the English ones (V1.2.0
 @ chose them by the language byte 0x20001058, which is no longer read here).
@@ -80,9 +81,9 @@ draw_page_by_selector_nibble:
 	movw	r3, #0xf8
 	movt	r3, #0x2000
 	ldrb.w	r0, [r3, #0xf6a]	@ byte 0x20001062
-	and	r0, r0, #0xf		@ system settings item 0..5
+	and	r0, r0, #0xf		@ system settings item 0..7
 	cmp	r0, #5
-	bhi.w	.L0801d28c
+	bhi.w	.Lpage_usercal		@ items 6 and 7: usercal.s
 	tbh	[pc, r0, lsl #1]
 .L0801cf70:
 	.short	(.L0801cfc2 - .L0801cf70)/2	@ 0 Sound and light
@@ -371,6 +372,9 @@ draw_page_by_selector_nibble:
 .L0801d28c:
 	add	sp, #0x2c
 	pop.w	{r4, r5, r6, r7, r8, r9, r10, r11, pc}
+.Lpage_usercal:
+	bl	usercal_settings_draw	@ item 6 Calibration, 7 Shortcuts (others: nothing)
+	b.w	.L0801d28c
 .L0801d292:
 	ldrb.w	r0, [r3, #0xf69]
 	cmp	r0, #0

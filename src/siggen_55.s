@@ -7,7 +7,8 @@
 
 @ ----------------------------------------------------------------------------
 @ fill_output_waveform_table - no parameters, no return value.
-@ Does nothing when byte 0x20000f51 (shape) >= 13; otherwise fills 100 halfwords
+@ For byte 0x20000f51 (shape) >= 13 (a wave file) it tail-calls wave_fill (wavefiles.s);
+@ otherwise it fills 100 halfwords
 @ at 0x20000f5a..0x20001021 (the table whose address 0x0802aa50 stores in
 @ 0x40020450 with count 100) by a switch on byte 0x20000f51, using amplitude
 @ a = byte 0x20000f59, width w = byte 0x20000f58 and A = a*0xfff/0x21.
@@ -40,7 +41,7 @@ fill_output_waveform_table:
 	movt r6, #0x2000
 	ldrb.w r2, [r6, #0xe59]
 	cmp r2, #0xc
-	bhi.w .L0802a98c
+	bhi.w .Lfile			@ a wave file: wave_fill (wavefiles.s)
 	tbh [pc, r2, lsl #1]
 .L08029e30:
 	.short (.L0802a1ce - .L08029e30)/2
@@ -1078,3 +1079,7 @@ fill_output_waveform_table:
 	add sp, #0x38
 	pop.w {r4, r5, r6, r7, r8, r9, r10, r11, pc}
 	.short 0x0000 @ padding
+.Lfile:					@ waveform above 12: undo the frame, tail call
+	add sp, #0x38
+	pop.w {r4, r5, r6, r7, r8, r9, r10, r11, lr}
+	b.w wave_fill

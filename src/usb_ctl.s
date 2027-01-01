@@ -811,6 +811,12 @@ cmd_table:
 	.word	cmd_settings_save
 	.byte	0x53, 0, 0, 0
 	.word	cmd_cal_read
+	.byte	0x54, 0, 0, 0
+	.word	cmd_usercal_get
+	.byte	0x55, 0, 0, 0
+	.word	cmd_usercal_set
+	.byte	0x56, 0, 0, 0
+	.word	cmd_usercal_reset
 	.byte	0x60, 0, 0, 0
 	.word	cmd_screenshot
 	.byte	0x70, 0, 0, 0
@@ -1469,6 +1475,9 @@ cmd_cal_read:
 
 @ DRIVE: 1 = share the drive (UI page 7, display code 0x15 draws its screen; the task re-enumerates
 @ with the drive), 0 = back to the meter page (key 17; leaving page 7 re-enumerates without it).
+@ Calibration mode and an open trend page are ended first by the key task (drive_close_cal and
+@ drive_close_trend, usb_remote.s), which puts the key repeat mask and the scope and meter state
+@ back; when the key task does not take a job the status is 4.
 	.thumb_func
 cmd_drive:
 	push	{r4, lr}
@@ -1476,6 +1485,12 @@ cmd_drive:
 	bne	9f
 	ldrb	r0, [r5]
 	cbz	r0, 1f
+	bl	drive_close_cal
+	cmp	r0, #0
+	bne	8f
+	bl	drive_close_trend
+	cmp	r0, #0
+	bne	8f
 	ldr	r0, =UI_PAGE
 	movs	r1, #7
 	strb	r1, [r0]
@@ -1489,7 +1504,7 @@ cmd_drive:
 	movs	r0, #17
 	bl	post_key
 2:	movs	r0, #0
-	movs	r1, #1
+8:	movs	r1, #1
 	bl	answer
 	pop	{r4, pc}
 9:	movs	r0, #2

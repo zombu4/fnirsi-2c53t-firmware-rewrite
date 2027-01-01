@@ -236,9 +236,9 @@ fn_08020e98:
 	sub sp, #0x60
 	movw r10, #0xf8
 	movt r10, #0x2000
-	ldrb.w r0, [r10, #0xf68]	@ byte 0x20001060
+	bl decode_page_scope	@ frees a switched-off decoder's block (decode.s), then byte 0x20001060, page 8 reading as 2
 	cmp r0, #2
-	bne.w .L080224d4	@ not 2: return at once, no post
+	bne.w .L080224d4	@ neither 2 nor 8: return at once, no post
 	ldrb.w r0, [r10, #0x2e]	@ A (0x20000126)
 	ldrb.w r1, [r10, #0x17]	@ M (0x2000010f)
 	cbz r0, .L08020eec
@@ -657,7 +657,7 @@ fn_08020e98:
 	cmp r1, #1
 	bne.w .L0802425a
 	bl fn_080242ec
-	bl servo_decode		@ complete rings, no new read requested yet (servo.s)
+	bl acq_decoders		@ complete rings, no new read requested yet: servo.s, trend.s
 	ldrb.w r0, [r10, #0x2c]
 	cbnz r0, .L080213a2
 	bl compute_spectrum_bytes
@@ -907,7 +907,7 @@ fn_08020e98:
 	movs r0, #0
 	movt r0, #0x12d
 	str.w r0, [r10, #0xdb4]	@ word 0x20000eac = 0x012d0000
-	bl fn_080242ec
+	bl decode_single	@ fn_080242ec, then the bus decoder on the Single capture (decode.s)
 	movs r0, #0
 	strb.w r0, [r10, #0x2e]	@ clear A
 	movw r0, #0x2d6c

@@ -121,7 +121,18 @@ key_task_dispatch:
 	beq	meter_restore
 	push	{r0, lr}
 	bl	key_event_record
+	ldr	r0, [sp]
+	bl	trend_key			@ trend.s: keys while the trend page is open
+	cbnz	r0, 5f
+	ldr	r0, [sp]
+	bl	usercal_key			@ usercal.s: calibration mode, its settings, shortcuts
+	cbnz	r0, 5f
+	ldr	r0, [sp]
+	bl	wave_key			@ wavefiles.s: delete keys of the waveform list
+5:	cmp	r0, #0
 	pop	{r0, lr}
+	it	ne
+	bxne	lr				@ consumed
 	cmp	r0, #2				@ meter function keys 2, 4, 13, 14
 	beq	3f
 	cmp	r0, #4
@@ -183,14 +194,18 @@ meter_key:
 @ RST := 0 at 3 tries (give up: the meter stays as it is, FSAVE is kept), else 1. FSAVE is never
 @ written here, so a dropped or failed restore keeps the saved function (M4). Clobbers r0-r3, r12;
 @ keeps r4-r11. (design r2 2.3)
+@ On the trend page (8) the page byte reads 1 for the call (trend_page_borrow / _return).
 	.thumb_func
 	.type	meter_restore, %function
 meter_restore:
-	push	{r4, lr}
+	push	{r3, r4, r5, lr}
+	movs	r5, #0
 	ldr	r4, =V2
 	ldrb	r0, [r4, #V2_RST]
 	cmp	r0, #2
 	bne	9f
+	bl	trend_page_borrow
+	mov	r5, r0
 	bl	dmm_ready
 	cbz	r0, 1f
 	movs	r0, #1				@ not ready: post again later
@@ -213,11 +228,15 @@ meter_restore:
 	b	9f
 8:	movs	r0, #0				@ restored (or nothing to restore)
 	strb	r0, [r4, #V2_RST]
-9:	pop	{r4, pc}
+9:	mov	r0, r5
+	bl	trend_page_return
+	pop	{r3, r4, r5, pc}
 
 @ display_task_dispatch - called by the display task's dispatcher with r0 = received code
 @ (ui_keys_68.s). REMOTE_CODE runs the posted job; other codes go to the vendor table d_0804be74
-@ (code n -> word n), as the dispatcher did itself.
+@ (code n -> word n), as the dispatcher did itself. Codes from UC_CODE_DRAW on go to
+@ usercal_display (usercal.s); in calibration mode code 0x1E (statistics panel) draws the
+@ calibration panel in its place.
 	.global	display_task_dispatch
 	.thumb_func
 	.type	display_task_dispatch, %function
@@ -226,7 +245,21 @@ display_task_dispatch:
 	bne	1f
 	movs	r0, #V_DJOB
 	b	run_posted_job
-1:	ldr	r1, =d_0804be74
+1:	cmp	r0, #TR_CODE_SYNC		@ trend.s
+	beq	trend_display
+	cmp	r0, #WV_CODE_DELETE		@ wavefiles.s
+	beq.w	wave_delete
+	cmp	r0, #0x16			@ generator page opened: scan the wave files
+	beq.w	wave_open
+	cmp	r0, #UC_CODE_DRAW
+	bhs	usercal_display
+	cmp	r0, #0x1E
+	bne	2f
+	ldr	r1, =V4
+	ldrb	r1, [r1, #V4_CAL]
+	cmp	r1, #0
+	bne	usercal_panel
+2:	ldr	r1, =d_0804be74
 	ldr	r1, [r1, r0, lsl #2]
 	bx	r1
 
@@ -424,7 +457,9 @@ byte_is_set:
 @ job_dmm_function - r0 = payload {function}. dmm_function_set(function); on status 0 the function
 @ counts as the user's choice (owner decision 3): FSAVE := function + 1, then RST := 0 (n6).
 @ Returns the status. (design r2 2.3)
+	.global	job_dmm_function		@ also the shortcut action of usercal.s
 	.thumb_func
+	.type	job_dmm_function, %function
 job_dmm_function:
 	push	{r4, lr}
 	ldrb	r4, [r0]
@@ -1210,6 +1245,7 @@ cmd_settings_save:
 	movs	r0, #0
 	bl	answer_status
 	bl	drain_and_disconnect
+	bl	trend_before_save		@ trend.s: the user's trigger mode, not the trend's Auto
 	ldr	r0, =V
 	movs	r1, #1
 	strb	r1, [r0, #V_SAVERST]
@@ -1219,6 +1255,39 @@ cmd_settings_save:
 9:	movs	r0, #2
 	b	answer_status
 	.ltorg					@ literals of the code above (4 KB ldr reach)
+
+@ drive_close_trend - usb task, DRIVE on: while the trend page is open the key task closes it
+@ (job_trend_close, trend.s). Returns r0 = 0 (closed or not open), else run_job's status 4.
+@ Changes r0..r3, r12 and the flags.
+	.global	drive_close_trend
+	.thumb_func
+	.type	drive_close_trend, %function
+drive_close_trend:
+	ldr	r0, =V4
+	ldrb	r0, [r0, #V4_TR_ON]
+	cmp	r0, #0
+	beq	1f
+	ldr	r0, =job_trend_close
+	movs	r1, #0
+	b	run_job
+1:	bx	lr
+
+@ drive_close_cal - usb task, DRIVE on: in calibration mode the key task ends it (job_cal_close,
+@ usercal.s). Returns r0 = 0 (ended or not in the mode), else run_job's status 4.
+@ Changes r0..r3, r12 and the flags.
+	.global	drive_close_cal
+	.thumb_func
+	.type	drive_close_cal, %function
+drive_close_cal:
+	ldr	r0, =V4
+	ldrb	r0, [r0, #V4_CAL]
+	cmp	r0, #0
+	beq	1f
+	ldr	r0, =job_cal_close
+	movs	r1, #0
+	b	run_job
+1:	bx	lr
+	.ltorg
 
 @ settings_saved - the end of save_settings_to_flash (settings_53.s, interrupts off, page written):
 @ restart when the save came from SETTINGS_SAVE (PC9, the power hold, stays high, so the meter stays
@@ -2113,6 +2182,130 @@ cmd_text_colour:
 90:	bl	answer_status
 	pop	{r4, pc}
 
+	.ltorg					@ literals of the code above (4 KB ldr reach)
+
+@ USERCAL_GET (user calibration, src/usercal.s): first entry (u8). Answers status, entries in the
+@ table (u8), entries that follow n (u8, at most 40), n entries of 12 bytes.
+	.global	cmd_usercal_get
+	.thumb_func
+cmd_usercal_get:
+	push	{r4, lr}
+	cmp	r6, #1
+	bne	9f
+	ldrb	r0, [r5]
+	ldr	r1, =ANSWER + 3
+	bl	usercal_get
+	ldr	r2, =ANSWER + 1
+	strb	r0, [r2, #0]
+	strb	r1, [r2, #1]
+	add	r1, r1, r1, lsl #1
+	lsls	r1, r1, #2
+	adds	r1, #3				@ status, total, n, entries
+	movs	r0, #0
+	bl	answer
+	pop	{r4, pc}
+9:	movs	r0, #2
+	bl	answer_status
+	pop	{r4, pc}
+
+@ USERCAL_SET: one entry (12 bytes: function, sub, step, places, gain f32, offset f32). Status 2
+@ for a value outside the limits, 3 while the drive is shared or without a table, 6 when the table
+@ is full; else the entry is stored and the file written (display-task job).
+	.global	cmd_usercal_set
+	.thumb_func
+cmd_usercal_set:
+	push	{r4, lr}
+	cmp	r6, #12
+	bne	92f
+	mov	r0, r5
+	bl	usercal_check_entry
+	cmp	r0, #0
+	bne	92f
+	ldrb	r0, [r4, #V_HOSTDRV]
+	cmp	r0, #0
+	bne	93f
+	ldr	r0, =V4
+	ldr	r0, [r0, #V4_UC_PTR]
+	cmp	r0, #0
+	beq	93f
+	ldr	r0, =job_usercal_set
+	movs	r1, #1
+	bl	run_job
+	b	90f
+92:	movs	r0, #2
+	b	90f
+93:	movs	r0, #3
+90:	bl	answer_status
+	pop	{r4, pc}
+
+@ USERCAL_RESET: no payload removes every entry; 4 bytes (function, sub, step, places) remove that
+@ entry. The file is written (display-task job). Status 3 while the drive is shared or without a
+@ table.
+	.global	cmd_usercal_reset
+	.thumb_func
+cmd_usercal_reset:
+	push	{r4, lr}
+	cmp	r6, #0
+	beq	1f
+	cmp	r6, #4
+	bne	92f
+1:	ldrb	r0, [r4, #V_HOSTDRV]
+	cmp	r0, #0
+	bne	93f
+	ldr	r0, =V4
+	ldr	r0, [r0, #V4_UC_PTR]
+	cmp	r0, #0
+	beq	93f
+	ldr	r0, =job_usercal_reset
+	cmp	r6, #0
+	bne	2f
+	ldr	r0, =job_usercal_reset_all
+2:	movs	r1, #1
+	bl	run_job
+	b	90f
+92:	movs	r0, #2
+	b	90f
+93:	movs	r0, #3
+90:	bl	answer_status
+	pop	{r4, pc}
+
+@ job_usercal_set - display task, r0 = the entry. Returns 6 (table full) or usercal_save's status.
+	.thumb_func
+job_usercal_set:
+	push	{r4, lr}
+	ldr	r1, [r0, #4]
+	ldr	r2, [r0, #8]
+	ldr	r0, [r0, #0]
+	bl	usercal_put
+	cbz	r0, 1f
+	movs	r0, #6
+	pop	{r4, pc}
+1:	ldr	r0, =V4
+	movs	r1, #1
+	strb	r1, [r0, #V4_UC_DIRTY]
+	bl	usercal_save
+	pop	{r4, pc}
+
+@ job_usercal_reset / _all - display task; job_usercal_reset has r0 = the 4 key bytes. Returns
+@ usercal_save's status.
+	.thumb_func
+job_usercal_reset:
+	push	{r4, lr}
+	ldr	r0, [r0]
+	bl	usercal_remove
+	ldr	r0, =V4
+	movs	r1, #1
+	strb	r1, [r0, #V4_UC_DIRTY]
+	bl	usercal_save
+	pop	{r4, pc}
+	.thumb_func
+job_usercal_reset_all:
+	push	{r4, lr}
+	bl	usercal_clear
+	bl	usercal_save
+	pop	{r4, pc}
+	.ltorg
+
 @ meter_log_byte - r2 = a byte received from the multimeter chip (USART2 receive interrupt): stored
 @ when METER_LOG records and the buffer has room. Keeps every register; changes the flags (the
 @ caller sets them again with adds before it tests any).
@@ -2200,12 +2393,19 @@ events_tick:
 @   key task never sees the code with RST != 2.
 @ - RST = 2: RST_MS + 1 per tick; at 500 the code counts as dropped: TRIES + 1, RST := 0 at 3
 @   tries (give up), else 1.
+@ - Trend page open (V4_TR_ON): LMODE and RST are left as they are, no entry; the RST gates take
+@   page byte 8, and when the trend switched the meter link on (V4_TR_LINK) a received frame
+@   (V4_TR_SEEN) too. Back on page 1 from a trend opened there (r1 = 8) is not an entry.
 	.thumb_func
 	.type	meter_track, %function
 meter_track:
 	push	{r0, r1, r2, r3, r4, r5, r6, lr}
 	sub	sp, #8				@ queue item
 	ldr	r4, =V2
+	ldr	r2, =V4
+	ldrb	r2, [r2, #V4_TR_ON]
+	cmp	r2, #0
+	bne	2f				@ the trend page
 	sub	r2, r0, #1			@ last instrument
 	cmp	r2, #2
 	it	ls
@@ -2221,7 +2421,13 @@ meter_track:
 	b	9f
 1:	cmp	r1, #1
 	beq	2f				@ not an entry
-	ldrb	r2, [r4, #V2_FSAVE]
+	cmp	r1, #8
+	bne	11f
+	ldr	r2, =V4				@ back from the trend page
+	ldrb	r2, [r2, #V4_TR_ORIGIN]
+	cmp	r2, #1
+	beq	2f				@ opened on the meter page: the meter stayed on
+11:	ldrb	r2, [r4, #V2_FSAVE]
 	subs	r2, #1
 	cmp	r2, #12
 	bhi	2f				@ nothing saved
@@ -2251,9 +2457,18 @@ meter_track:
 	b	9f
 4:	ldr	r0, =UI_PAGE			@ gates
 	ldrb	r0, [r0]
+	cmp	r0, #8
+	beq	41f
 	cmp	r0, #1
 	bne	9f
-	ldr	r0, =DMM_DETECT
+	b	42f
+41:	ldr	r0, =V4
+	ldrb	r1, [r0, #V4_TR_LINK]
+	cbz	r1, 42f
+	ldrb	r1, [r0, #V4_TR_SEEN]
+	cmp	r1, #0
+	beq	9f
+42:	ldr	r0, =DMM_DETECT
 	ldrb	r0, [r0]
 	lsrs	r0, r0, #4
 	cmp	r0, #0xB

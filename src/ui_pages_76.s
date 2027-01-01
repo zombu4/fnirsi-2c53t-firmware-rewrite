@@ -56,9 +56,11 @@ fn_08015740:
 @ Row i: if first+i == last it calls decode_image_file_with_offset (08039f6c)
 @ ("3:/System file/89.jpg", 0, y), otherwise draw_gradient_bar (08020134)
 @ (y, y+0x23) (e.g. 0x18, 0x3b).
-@ Then draw_wrapped_text_in_box (0800f154)(0, y, 100, 0x24, word first+i of the
-@ English waveform name table d_0804c61c, font block 0x20001144 (V1.2.0 0x20001114), colour 0xffff,
-@ flag 1).
+@ Then draw_wrapped_text_in_box (0800f154)(0, y, 100, 0x24, name of waveform first+i
+@ (wave_row_name: built-in names d_0804c61c in font 0x20001144, file names of wavefiles.s in
+@ font 0x200010E4), colour 0xffff, flag 1). Before the rows wave_prepare keeps first and the
+@ waveform inside the list and loads a selected file; an open delete question is drawn in
+@ place of the rows; a message is drawn over one row afterwards.
 @ ----------------------------------------------------------------------------
 	.section .text.draw_six_row_list_from_first_index,"ax",%progbits
 	.p2align 2
@@ -67,7 +69,11 @@ fn_08015740:
 	.type draw_six_row_list_from_first_index, %function
 draw_six_row_list_from_first_index:
 	push.w	{r4, r5, r6, r7, r8, r9, r10, lr}
-	sub	sp, #0x10
+	sub	sp, #0x28				@ sp+0x10: 24 bytes for a file name
+	bl	wave_prepare				@ wavefiles.s: list bounds, loads the file
+	bl	wave_question				@ r0 = 1: the delete question is drawn
+	cmp	r0, #0
+	bne.w	.Llist_end
 	movw	r4, #0xf8
 	movt	r4, #0x2000				@ r4 = 0x200000f8 (RAM base)
 	ldrb.w	r6, [r4, #0xe59]			@ last = byte 0x20000f51
@@ -85,12 +91,9 @@ draw_six_row_list_from_first_index:
 	movs	r1, #0x3b
 	bl	draw_gradient_bar
 .L080157d0:
-	movw	r9, #:lower16:d_0804c61c		@ English waveform names
-	movt	r9, #:upper16:d_0804c61c
-	ldr.w	r0, [r9, r7, lsl #2]			@ name of waveform first
-	movw	r10, #0x1144			@ 20 px font (this rewrite; V1.2.0 18 px 0x20001114): the
-	movs	r1, #1					@ longest name, "Step Down", is 77 px in the 0x64 box
-	movt	r10, #0x2000				@ font block 0x20001144
+	mov	r0, r7
+	bl	wave_row_name				@ r0 = name, r10 = font of waveform first
+	movs	r1, #1
 	movw	r8, #0xffff				@ colour 0xffff
 	strd	r0, r10, [sp]
 	str	r1, [sp, #0xc]
@@ -114,7 +117,8 @@ draw_six_row_list_from_first_index:
 	movs	r1, #0x5f
 	bl	draw_gradient_bar
 .L0801582e:
-	ldr.w	r0, [r9, r5, lsl #2]			@ name of waveform r5
+	mov	r0, r5
+	bl	wave_row_name				@ r0 = name, r10 = font of waveform r5
 	movs	r1, #1
 	strd	r0, r10, [sp]
 	str	r1, [sp, #0xc]
@@ -138,7 +142,8 @@ draw_six_row_list_from_first_index:
 	movs	r1, #0x83
 	bl	draw_gradient_bar
 .L08015878:
-	ldr.w	r0, [r9, r5, lsl #2]			@ name of waveform r5
+	mov	r0, r5
+	bl	wave_row_name				@ r0 = name, r10 = font of waveform r5
 	movs	r1, #1
 	strd	r0, r10, [sp]
 	str	r1, [sp, #0xc]
@@ -162,7 +167,8 @@ draw_six_row_list_from_first_index:
 	movs	r1, #0xa7
 	bl	draw_gradient_bar
 .L080158c2:
-	ldr.w	r0, [r9, r5, lsl #2]			@ name of waveform r5
+	mov	r0, r5
+	bl	wave_row_name				@ r0 = name, r10 = font of waveform r5
 	movs	r1, #1
 	strd	r0, r10, [sp]
 	str	r1, [sp, #0xc]
@@ -186,7 +192,8 @@ draw_six_row_list_from_first_index:
 	movs	r1, #0xcb
 	bl	draw_gradient_bar
 .L0801590c:
-	ldr.w	r0, [r9, r5, lsl #2]			@ name of waveform r5
+	mov	r0, r5
+	bl	wave_row_name				@ r0 = name, r10 = font of waveform r5
 	movs	r1, #1
 	strd	r0, r10, [sp]
 	str	r1, [sp, #0xc]
@@ -210,7 +217,8 @@ draw_six_row_list_from_first_index:
 	movs	r1, #0xef
 	bl	draw_gradient_bar
 .L08015956:
-	ldr.w	r0, [r9, r5, lsl #2]			@ name of waveform r5
+	mov	r0, r5
+	bl	wave_row_name				@ r0 = name, r10 = font of waveform r5
 	movs	r7, #1
 	strd	r0, r10, [sp]
 	movs	r0, #0
@@ -220,7 +228,9 @@ draw_six_row_list_from_first_index:
 	str.w	r8, [sp, #8]
 	str	r7, [sp, #0xc]
 	bl	draw_wrapped_text_in_box
-	add	sp, #0x10
+	bl	wave_message				@ over one row, when a message is set
+.Llist_end:
+	add	sp, #0x28
 	pop.w	{r4, r5, r6, r7, r8, r9, r10, pc}
 	.short	0x0000					@ padding
 
@@ -757,10 +767,10 @@ fn_0801ccfc:
 @ draw_six_row_list - draws the system settings menu (left half of state 4's
 @ page): a six-row text list in which the row at index diff
 @ is highlighted with 89.jpg and the other rows use a gradient.
-@ Menu items (d_0804c258, English): 0 Sound and light, 1 Startup on Boot, 2 Auto
-@ Shutdown, 3 USB Sharing, 4 About, 5 Factory Reset. All six are visible, so the
-@ key handlers keep hi = 0 (V1.2.0 had a seventh item, Language, in front and
-@ scrolled the 6-row window over 7 items).
+@ Menu items (usercal_item_names, English): 0 Sound and light, 1 Startup on Boot,
+@ 2 Auto Shutdown, 3 USB Sharing, 4 About, 5 Factory Reset, 6 Calibration,
+@ 7 Shortcuts. Six rows are visible; the key handlers scroll the window with hi
+@ (0..2).
 @ No parameters, no return value.
 @ diff = (byte 0x20001062 & 0xf) - (byte 0x20001062 >> 4),
 @ hi = byte 0x20001062 >> 4; rows n=0..5 at x=0, y=0x18+0x24*n.
@@ -769,7 +779,7 @@ fn_0801ccfc:
 @ (y, y+0x23) (the arguments are 0x18,0x3b / 0x3c,0x5f / 0x60,0x83 / 0x84,0xa7 /
 @ 0xa8,0xcb / 0xcc,0xef).
 @ Text: draw_wrapped_text_in_box (0800f154)(0, y, 100, 0x24, word n + hi of
-@ d_0804c258, font block 0x20001114, colour 0xffff, flag 1).
+@ usercal_item_names, font block 0x20001114, colour 0xffff, flag 1).
 @ ----------------------------------------------------------------------------
 	.section .text.draw_six_row_list,"ax",%progbits
 	.p2align 2
@@ -798,8 +808,8 @@ draw_six_row_list:
 	movs	r2, #0x18
 	bl	decode_image_file_with_offset
 .L0801cd94:
-	movw	r6, #:lower16:d_0804c258		@ English menu item names (6 words)
-	movt	r6, #:upper16:d_0804c258
+	movw	r6, #:lower16:usercal_item_names	@ English menu item names (8 words, usercal.s)
+	movt	r6, #:upper16:usercal_item_names
 	ldr.w	r0, [r6, r5, lsl #2]			@ item hi + 0
 	movw	r9, #0x1114
 	movs	r1, #1

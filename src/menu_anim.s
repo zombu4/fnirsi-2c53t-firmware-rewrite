@@ -20,6 +20,7 @@
 	.thumb
 
 	.include "src/parts/usb_ctl.inc"
+	.include "src/parts/reserved_ram.inc"
 
 	.equ	ANIM_FIRST,	168		@ first frame picture (entry 0 frame 0)
 	.equ	ANIM_TICKS,	125		@ kernel ticks between frames (1 tick = 1 ms: the STREAM period in
@@ -31,8 +32,8 @@
 	.section .text.menu_anim,"ax",%progbits
 	.p2align 2
 
-@ menu_anim_wait - returns r0 = the display task's wait in ticks: ANIM_TICKS on the main menu, else
-@ 0xFFFFFFFF (wait forever). Changes r0, r1.
+@ menu_anim_wait - returns r0 = the display task's wait in ticks: ANIM_TICKS on the main menu,
+@ TR_WAIT_TICKS on the trend page (8, src/trend.s), else 0xFFFFFFFF (wait forever). Changes r0, r1.
 	.global	menu_anim_wait
 	.thumb_func
 	.type	menu_anim_wait, %function
@@ -43,10 +44,14 @@ menu_anim_wait:
 	cmp	r1, #0
 	it	ne
 	movne	r0, #-1
+	cmp	r1, #8
+	it	eq
+	moveq	r0, #TR_WAIT_TICKS
 	bx	lr
 
-@ menu_anim_frame - on the main menu: draws the next frame of the selected entry's icon. Nothing on
-@ any other page or for an entry above 3. Changes r0..r3, r12.
+@ menu_anim_frame - on the main menu: draws the next frame of the selected entry's icon; on the
+@ trend page: trend_display (src/trend.s). Nothing on any other page or for an entry above 3.
+@ Changes r0..r3, r12.
 	.global	menu_anim_frame
 	.thumb_func
 	.type	menu_anim_frame, %function
@@ -54,7 +59,12 @@ menu_anim_frame:
 	push	{r4, r5, r6, lr}
 	ldr	r0, =UI_PAGE
 	ldrb	r0, [r0]
-	cbnz	r0, 9f
+	cmp	r0, #8
+	bne	1f
+	movs	r0, #0
+	bl	trend_display
+	b	9f
+1:	cbnz	r0, 9f
 	ldr	r0, =MENU_SEL
 	ldrb	r0, [r0]			@ r0 = entry
 	cmp	r0, #3

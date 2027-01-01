@@ -847,12 +847,14 @@
 	movw	r8, #0x1c00
 	movt	r8, #0x4000
 	str	r0, [r4]
+	bl	wave_boot		@ wavefiles.s: a saved waveform above 12 becomes Sine
 	bl	fill_output_waveform_table
 	bl	fn_08029d40
 	movw	r0, #:lower16:t_080bc18b
 	movt	r0, #:upper16:t_080bc18b
 	bl	scan_capture_files
 	strb.w	r0, [r10, #0xe1b]
+	bl	usercal_boot_load	@ usercal.s: load 2:/Settings/USERCAL.BIN (keeps r4..r11)
 	ldr.w	r0, [r11, #4]
 	mov.w	r6, #0xffffffff
 	orr	r0, r0, #8

@@ -13,6 +13,8 @@
 
 	.include "src/parts/reserved_ram.inc"
 
+	.equ	DECODE_ENTRIES,	6		@ values of the "Decode" submenu
+
 	.section .text.servo,"ax",%progbits
 	.p2align 2
 
@@ -73,8 +75,8 @@ servo_decode:
 	movw	r4, #(V3 & 0xffff)
 	movt	r4, #(V3 >> 16)			@ r4 = V3
 	ldrb.w	r0, [r4, #V3_SERVO]
-	cmp	r0, #0
-	beq.w	.Lsd_out
+	cmp	r0, #1				@ 1 = servo PWM (2..5: decode.s)
+	bne.w	.Lsd_out
 	bl	servo_applies
 	cmp	r0, #0
 	beq.w	.Lsd_none
@@ -213,27 +215,17 @@ servo_decode:
 	.size	servo_decode, . - servo_decode
 
 @ ----------------------------------------------------------------------------
-@ servo_toggle - switches the decoder on or off (menu apply, ui_keys_66.s). Switching on clears the
-@ result and the min / max widths. No parameters, no return value; changes r0..r2.
+@ servo_toggle - switches the servo PWM decoder on or off (menu apply). Switching on clears the
+@ result and the min / max widths and switches a bus decoder off (decode_select, decode.s). No
+@ parameters, no return value; changes r0..r2.
 @ ----------------------------------------------------------------------------
 	.p2align 2
 	.global	servo_toggle
 	.thumb_func
 	.type	servo_toggle, %function
 servo_toggle:
-	movw	r0, #(V3 & 0xffff)
-	movt	r0, #(V3 >> 16)
-	ldrb.w	r1, [r0, #V3_SERVO]
-	eor	r1, r1, #1
-	movs	r2, #0
-	cmp	r1, #0
-	beq.n	.Lst_set
-	strb.w	r2, [r0, #V3_S_OK]
-	strh.w	r2, [r0, #V3_S_MIN]
-	strh.w	r2, [r0, #V3_S_MAX]
-.Lst_set:
-	strb.w	r1, [r0, #V3_SERVO]
-	bx	lr
+	movs	r0, #1
+	b.w	decode_select
 	.size	servo_toggle, . - servo_toggle
 
 @ ----------------------------------------------------------------------------
@@ -258,8 +250,8 @@ servo_line:
 	movw	r4, #(V3 & 0xffff)
 	movt	r4, #(V3 >> 16)
 	ldrb.w	r0, [r4, #V3_SERVO]
-	cmp	r0, #0
-	beq.w	.Lsl_out
+	cmp	r0, #1
+	bne.w	.Lsl_out
 	bl	servo_applies
 	cmp	r0, #0
 	it	eq
@@ -375,31 +367,121 @@ servo_line:
 	.size	servo_line, . - servo_line
 
 @ ----------------------------------------------------------------------------
-@ servo_panel - the "Decode" submenu (state 9, item 8): one entry "Servo PWM", marked when on.
-@ No parameters, no return value. Called by draw_panels_by_selector_20001062 (ui_pages_73.s).
+@ servo_panel - the "Decode" submenu (state 9, item 8), six rows 0x23 apart from y 0x1e: values
+@ 0 "Servo PWM", 1 "S.Port", 2 "M-Bus", 3 "PROFIBUS CH1", 4 "PROFIBUS CH1-CH2" (src/decode.s),
+@ each marked when on, and 5 "Trend view" (src/trend.s). The row of the value is selected while the
+@ submenu is open. No parameters, no return value. Called by draw_panels_by_selector_20001062
+@ (ui_pages_73.s).
 @ ----------------------------------------------------------------------------
 	.p2align 2
 	.global	servo_panel
 	.thumb_func
 	.type	servo_panel, %function
 servo_panel:
-	movw	r0, #0xf8
-	movt	r0, #0x2000
-	ldrb.w	r1, [r0, #0xf69]
-	cmp	r1, #0
-	beq.n	.Lsp_sel
-	ldrb.w	r1, [r0, #0xf6b]
-	cmp	r1, #0
-	ite	eq
+	push	{r4, r5, r6, lr}
+	ldr	r0, =0x20001061			@ sub, item, value bytes
+	movs	r4, #0xFF			@ r4 = selected value, 0xFF none
+	ldrb	r1, [r0]
+	cbz	r1, 1f
+	ldrb	r4, [r0, #2]
+1:	ldr	r0, =V3 + V3_SERVO
+	ldrb	r6, [r0]			@ r6 = decoder on
+	movs	r5, #0				@ r5 = row
+2:	movs	r1, #0
+	cmp	r4, r5
+	it	eq
 	moveq	r1, #1
-	movne	r1, #0
-.Lsp_sel:
-	movw	r2, #((V3 + V3_SERVO) & 0xffff)
-	movt	r2, #((V3 + V3_SERVO) >> 16)
-	ldrb	r2, [r2]
-	movw	r3, #:lower16:t_servo_pwm
-	movt	r3, #:upper16:t_servo_pwm
-	movs	r0, #0x3d
+	movs	r2, #0
+	cmp	r5, #DECODE_ENTRIES - 1		@ Trend view has no mark
+	beq	3f
+	adds	r0, r5, #1
+	cmp	r6, r0
+	it	eq
+	moveq	r2, #1
+3:	ldr	r3, =decode_labels
+	ldr	r3, [r3, r5, lsl #2]
+	movs	r0, #0x23
+	muls	r0, r5, r0
+	adds	r0, #0x1e
 	movt	r0, #0x70			@ label box width
-	b.w	menu_row
+	bl	menu_row
+	adds	r5, #1
+	cmp	r5, #DECODE_ENTRIES
+	blo	2b
+	pop	{r4, r5, r6, pc}
 	.size	servo_panel, . - servo_panel
+
+@ ----------------------------------------------------------------------------
+@ decode_apply - key 15 in the open Decode submenu (ui_keys_66.s): runs the entry of the value
+@ 0x20001063 through the table decode_entries. Output: r0 = 1 the menu is to be repainted, 0 the
+@ page changed (or the value has no entry). Keeps r4..r11.
+@ ----------------------------------------------------------------------------
+	.p2align 2
+	.global	decode_apply
+	.thumb_func
+	.type	decode_apply, %function
+decode_apply:
+	ldr	r0, =0x20001063
+	ldrb	r0, [r0]
+	cmp	r0, #DECODE_ENTRIES
+	bhs	1f
+	ldr	r1, =decode_entries
+	ldr	r1, [r1, r0, lsl #2]
+	bx	r1
+1:	movs	r0, #0
+	bx	lr
+
+	.thumb_func
+	.type	dec_servo, %function
+dec_servo:
+	push	{r4, lr}
+	bl	servo_toggle
+	movs	r0, #1
+	pop	{r4, pc}
+
+	.thumb_func
+	.type	dec_sport, %function
+dec_sport:
+	movs	r0, #2
+	b	dec_bus
+	.thumb_func
+	.type	dec_mbus, %function
+dec_mbus:
+	movs	r0, #3
+	b	dec_bus
+	.thumb_func
+	.type	dec_pb1, %function
+dec_pb1:
+	movs	r0, #4
+	b	dec_bus
+	.thumb_func
+	.type	dec_pbd, %function
+dec_pbd:
+	movs	r0, #5
+	.thumb_func
+dec_bus:
+	push	{r4, lr}
+	bl	decode_select
+	movs	r0, #1
+	pop	{r4, pc}
+
+	.thumb_func
+	.type	dec_trend, %function
+dec_trend:
+	push	{r4, lr}
+	bl	trend_enter
+	movs	r0, #0
+	pop	{r4, pc}
+
+	.p2align 2
+decode_entries:				@ one function per value, DECODE_ENTRIES of them
+	.word	dec_servo, dec_sport, dec_mbus, dec_pb1, dec_pbd, dec_trend
+decode_labels:				@ the panel's row texts, by value
+	.word	t_servo_pwm, dec_t_sport, dec_t_mbus, dec_t_pb1, dec_t_pbd, dec_t_trend
+	.ltorg
+dec_t_sport:	.asciz	"S.Port"
+dec_t_mbus:	.asciz	"M-Bus"
+dec_t_pb1:	.asciz	"PROFIBUS CH1"
+dec_t_pbd:	.asciz	"PROFIBUS CH1-CH2"
+dec_t_trend:	.asciz	"Trend view"
+	.p2align 2

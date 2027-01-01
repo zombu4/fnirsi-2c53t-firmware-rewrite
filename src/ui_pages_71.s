@@ -1054,8 +1054,8 @@ fn_08012778:
 	ldr r0, [r5, #0x8]
 	cmp r0, #0x0
 	beq.n .L08012838
+	bl wave_picture_r1	@ byte 0x20000f51, 0 for a wave file (wavefiles.s)
 	ldrb.w r0, [r4, #0xe58]
-	ldrb.w r1, [r4, #0xe59]
 	mvn r2, #0xc
 	movw r4, #0x8360
 	smlabb r0, r0, r2, r1

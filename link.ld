@@ -556,7 +556,11 @@ SECTIONS
     KEEP(*(.text.diode))                                           /* diode test tone and colour, src/diode.s */
     KEEP(*(.text.cursor_track))                                /* cursor tracking, src/cursor_track.s */
     KEEP(*(.text.servo))                                       /* RC servo decoder, src/servo.s */
+    KEEP(*(.text.decode))                                          /* S.Port, M-Bus, PROFIBUS, src/decode.s */
     KEEP(*(.text.charge_screen))                                   /* charging screen-off, src/charge_screen.s */
+    KEEP(*(.text.usercal))                                         /* calibration and shortcuts, src/usercal.s */
+    KEEP(*(.text.trend))                                           /* trend page, src/trend.s */
+    KEEP(*(.text.wavefiles))                                       /* waveform files, src/wavefiles.s */
     KEEP(*(.rodata.boot_install))                                  /* starter and slot images */
     app_image_end = .;
   } > FLASH

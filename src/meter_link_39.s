@@ -962,6 +962,7 @@ fn_0803dac0:
 	vmov.f32	s0, s18
 	vmov.f32	s1, s19
 	strb.w	r0, [r4, #0xf34]
+	bl	usercal_mark_fresh	@ usercal.s: this frame stores a new number (changes r1, r2)
 	bl	double_pow
 	ldr.w	r0, [r4, #0xf30]
 	vmov.f32	s20, s0
@@ -1204,8 +1205,10 @@ fn_0803dac0:
 	lsrs	r0, r0, #0x10
 	strh.w	r0, [r7, #0xf3a]
 .L0803e386:
+	bl	usercal_apply		@ usercal.s: user calibration of a new reading
 	bl	diode_frame		@ diode.s: diode test tone and class, before the relative step
 	bl	fn_080098e0_meter
+	bl	trend_meter		@ trend.s: the reading into the trend while its page is open
 	ldrb.w	r0, [r7, #0xf2d]
 	cmp	r0, #0x8
 	bhi.w	.L0803daf8

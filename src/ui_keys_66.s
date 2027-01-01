@@ -34,7 +34,8 @@
 @ state 4 (system settings menu; item = [0x20001062]&0xf: 0 Sound and light,
 @   1 Startup on Boot, 2 Auto Shutdown, 3 USB Sharing, 4 About, 5 Factory Reset):
 @   with sub [0x20001061] <= 1, sub becomes sub+1 (item 4: stays 0); Factory
-@   Reset opened (sub 1) sets value [0x20001063]=1; at sub 2 applies the item:
+@   Reset opened (sub 1) sets value [0x20001063]=1, items 6 and 7 opened set it 0;
+@   at sub 2 applies the item:
 @   0 back to sub 1, 1/2 store [0x20001063] into [0x2000105c]/[0x2000105d] and
 @   back to sub 1, 3 sets state 7, calls 08012908 and back to sub 1, 5 with value
 @   0 calls 080293bc(0) (never returns), else sub 0; sends 0x21 while state is 4.
@@ -173,8 +174,12 @@ fn_0800bd60:
 	subs r1, r0, #4			@ item 4 About: sub stays 0
 	it ne
 	addne r1, r2, #1		@ other items: sub + 1
-	cmp r0, #5			@ item 5 Factory Reset
 	strb.w r1, [r5, #0xf69]
+	cmp r0, #6			@ items 6 Calibration / 7 Shortcuts open on row 0, not on
+	itt hs				@ the row an earlier item left in [0x20001063] (Factory
+	movhs.w r3, #0			@ Reset: 1, which is "Reset all" here)
+	strbhs.w r3, [r5, #0xf6b]
+	cmp r0, #5			@ item 5 Factory Reset
 	it eq
 	cmpeq r1, #1
 	beq.w .L0800c346		@ Factory Reset opened: value 1 (Return)
@@ -231,7 +236,7 @@ fn_0800bd60:
 	.short (.L0800c702 - .L0800bf56)/2	@ 7 Math (until V1.4.17 the fixed number 0x03d6, V1.2.0's
 						@ distance, which in the moved code landed 8 bytes past the
 						@ case and stored 7, |CH1|, for every choice: issue 1)
-	.short (.L_decode_apply - .L0800bf56)/2	@ 8 Decode: its one entry switches the servo decoder
+	.short (.L_decode_apply - .L0800bf56)/2	@ 8 Decode: Servo PWM on / off, Trend view
 .L0800bf66:
 	ldrb.w r1, [r5, #0xf6b]
 	cmp r1, #4
@@ -1434,9 +1439,12 @@ fn_0800bd60:
 	bl queue_send_timeout
 	bl fn_08025fc0
 	b.w .L0800cb1e
-.L_decode_apply:			@ Decode, value 0 (Servo PWM)
-	bl servo_toggle
-	b.w .L0800cb1e
+.L_decode_apply:			@ Decode: the entry of the value (servo.s decode_apply)
+	bl decode_apply
+	cmp r0, #0
+	bne.w .L0800cb1e		@ repaint the menu
+	b.w .L0800c5a8			@ the page changed: return
+	nop				@ the code stays a multiple of 4 bytes longer
 
 @ ----------------------------------------------------------------------------
 @ fn_0800cb50 - No parameters. r5 = 0x200000f8 throughout.

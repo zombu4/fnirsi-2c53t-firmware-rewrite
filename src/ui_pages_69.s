@@ -1258,7 +1258,7 @@ fn_080108c0:
 	movt r1, #:upper16:write_pixel_window_to_port
 	str r1, [r5, #0]
 	ldrb.w r1, [r0, #0xe58]
-	ldrb.w r0, [r0, #0xe59]
+	bl wave_picture_shape	@ byte 0x20000f51, 0 for a wave file (wavefiles.s)
 	movs r2, #0x5a
 	movw r4, #0x8360
 	cmp r1, #0

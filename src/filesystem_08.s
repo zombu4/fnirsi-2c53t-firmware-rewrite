@@ -33,10 +33,14 @@
 	.thumb_func
 	.type path_delete_unlocked, %function
 path_delete_unlocked:
+	movw r0, #0x8360		@ the path buffer 0x20008360, then as path_delete_at
+	movt r0, #0x2000
+	.global path_delete_at_unlocked
+	.thumb_func
+	.type path_delete_at_unlocked, %function
+path_delete_at_unlocked:		@ r0 = path of any length (wave files, wavefiles.s)
 	push.w {r4, r5, r6, r7, r8, r9, r10, r11, lr}
 	sub sp, #0x7c
-	movw r0, #0x8360
-	movt r0, #0x2000
 	str r0, [sp, #0x78]
 	add r0, sp, #0x78
 	add r1, sp, #0x14
@@ -765,7 +769,7 @@ file_write_unlocked:
 @ Registers drive "2:" with drive_mount (0803480c)(0x20002da8, "2:") and, if the
 @ result is 0x0d, retries with drive_unmount (08034774)("2:"). When
 @ dir_open (08034c40)(dir, "2:/") returns 0 it calls dir_create (08034534) for
-@ "2:/LOGO", "2:/Screenshot file" and "2:/Screenshot simple file" and then
+@ "2:/LOGO", "2:/Screenshot file", "2:/Screenshot simple file" and "2:/Waveform" and then
 @ fn_08033fbc (08033fbc). Registers "3:" the same way with buffer 0x20003ddc (with
 @ the same 0x0d retry), and when dir_open(dir, "3:/") returns 0 calls dir_create
 @ for "3:/System file" only. Then in every case it opens "3:/System file/9999.bin"
@@ -827,6 +831,9 @@ filesystem_startup_setup_unlocked:
 	bl dir_create
 	movw r0, #:lower16:t_080bc18b
 	movt r0, #:upper16:t_080bc18b
+	bl dir_create
+	movw r0, #:lower16:wv_dir	@ "2:/Waveform" (wavefiles.s)
+	movt r0, #:upper16:wv_dir
 	bl dir_create
 	bl fn_08033fbc
 	b.n .L08035854

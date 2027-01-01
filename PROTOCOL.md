@@ -66,8 +66,8 @@ job is not run and the answer is status 4. Values are reached by pressing the st
 value matches (the selection on the scope page is moved there with key 5, as a user would). Scope
 menu entries (channel on / off, probe, coupling, FFT, trigger mode / edge / source) are applied
 through the menu's own handler, then the scope page is redrawn completely. Cursors -> Track and
-Decode -> Servo PWM (V1.4.20) have no command of their own; they are reached with KEY codes, as
-on the meter.
+Decode -> Servo PWM (V1.4.20), S.Port, M-Bus, PROFIBUS and Trend view have no command of their own; they are
+reached with KEY codes, as on the meter.
 
 ### 4.1 Device
 
@@ -81,8 +81,10 @@ on the meter.
 
 Capability bits: 0 STATE, 1 STREAM, 2 PAGE, 3 KEY, 4 GEN_SET, 5 CAL_READ, 6 DRIVE, 7 firmware
 update, 8 BATTERY, 9 KEEP_AWAKE, 10 MEM_READ, 11 DMM_*, 12 SCOPE_* settings, 13 SCOPE_WAVE,
-14 SETTINGS_*, 15 SCREENSHOT, 16 FILE_*, 17 events, 18 FLASH_READ, 19 METER_LOG, 20 FLASH_ID, 21 METER_SEND, 22 TEXT_COLOUR.
-Firmware 1.3.0: 0x7FFFF; 1.4.8: 0x1FFFFF; 1.4.10: 0x3FFFFF; 1.4.12: 0x7FFFFF.
+14 SETTINGS_*, 15 SCREENSHOT, 16 FILE_*, 17 events, 18 FLASH_READ, 19 METER_LOG, 20 FLASH_ID, 21 METER_SEND, 22 TEXT_COLOUR,
+23 USERCAL_*.
+Firmware 1.3.0: 0x7FFFF; 1.4.8: 0x1FFFFF; 1.4.10: 0x3FFFFF; 1.4.12: 0x7FFFFF. Firmware with
+USERCAL_*: 0xFFFFFF.
 
 ### 4.2 State and keys
 
@@ -123,7 +125,9 @@ detection runs it ignores these keys: status 4.
 
 | cmd | Name | Request | Answer data |
 |---|---|---|---|
-| 0x40 | GEN_SET | output on (u8), waveform (u8, 0..12, the meter's waveform list), frequency (u32 Hz, 1..50000), duty (u8 %, 0..100), amplitude (u8, 1..30 = 0.1..3.0 V) | STATE record |
+| 0x40 | GEN_SET | output on (u8), waveform (u8, 0..12, the built-in waveforms; wave files cannot be selected over USB, status 2), frequency (u32 Hz, 1..50000), duty (u8 %, 0..100), amplitude (u8, 1..30 = 0.1..3.0 V) | STATE record |
+
+The STATE record's gen.waveform is 13 + k while the k-th listed wave file (2:/Waveform) is selected.
 
 ### 4.6 STATE record (49 bytes)
 
@@ -136,7 +140,7 @@ it knows that lie inside that length and ignores any bytes after them.
 
 | Offset | Field | Type | Content |
 |---|---|---|---|
-| 0 | page | u8 | UI page: 0 menu, 1 meter, 2 scope, 3 generator, 4 settings, 7 drive shared, 9 scope menu; other values as the meter has them |
+| 0 | page | u8 | UI page: 0 menu, 1 meter, 2 scope, 3 generator, 4 settings, 7 drive shared, 8 trend view, 9 scope menu; other values as the meter has them |
 | 1 | flags | u16 | bit 0 hold, 1 relative, 2 scope running, 3 generator output on, 4 drive shared, 5 external power, 6 battery low, 7 DTR set by the host |
 | 3 | battery | u8 | level 5..100 |
 | 4 | dmm.function | u8 | as DMM_FUNCTION |
@@ -185,6 +189,22 @@ the physical keys are not part of the firmware; this table gives the function on
 | 22 | | menu | menu | menu | menu |
 | 23 | | | | output on / off | |
 
+On the generator page with the waveform list selected, code 6 on a wave file asks to delete it and
+code 5 asks to delete all listed wave files; in the question 15 deletes and 10 keeps, and no long
+code runs a shortcut.
+
+Long codes 16, 20, 21 and 23 on the meter page and 16, 20, 21 on the generator page can be given an
+action in Settings -> Shortcuts (screenshot, relative, hold, calibration, a meter function or a
+generator waveform or the trend view; by default only meter long 23 has one, the trend view). In calibration mode (Settings -> Calibration, meter page) keys
+11 / 12 change the reference value, 13 / 14 the step, 15 stores the point, 7 removes the entry of the
+range, 10 ends the mode; 1, 17, 18, 19 and 22 end it and act as usual; other keys do nothing.
+
+Trend view (UI page 8: the meter reading, CH1 and CH2 over time): opened by a long press set to it
+or by the oscilloscope menu, Decode -> Trend view. On it key 15 freezes / continues, 7 clears, 10
+or 22 go back to the page it was opened from; 1 (power), 17, 18 and 19 leave it and act from that
+page; other keys do nothing. The scope runs with Auto trigger while it is open and
+gets its run state and trigger mode back afterwards; auto shutdown does not act on this page.
+
 ### 4.8 Settings
 
 | cmd | Name | Request | Answer data |
@@ -193,6 +213,16 @@ the physical keys are not part of the firmware; this table gives the function on
 | 0x51 | SETTINGS_SET | the first four bytes of SETTINGS_GET, optionally followed by grid brightness (4 or 5 bytes; any other length, or a value out of range, is refused with status 2) | the settings now in effect (in RAM, backlight applied at once, the grid from the next frame on; not saved) |
 | 0x52 | SETTINGS_SAVE | - | answer; then the meter writes its settings page (the same routine as when it powers off) and restarts; the port goes away and comes back |
 | 0x53 | CAL_READ | offset (u32) | total (u32), up to 256 bytes of the settings / calibration page 0x08006000..0x080067FF |
+| 0x54 | USERCAL_GET | first entry (u8) | entries in the user calibration table (u8), n (u8, at most 40), n entries |
+| 0x55 | USERCAL_SET | one entry (12 bytes) | - ; stored and written to the file; status 2 outside the limits, 3 while the drive is shared or without a table, 6 table full (48 entries), 5 file error |
+| 0x56 | USERCAL_RESET | none (all entries) or function, sub, step, places (4 bytes, one entry) | - ; status 3 while the drive is shared or without a table, 5 file error |
+
+User calibration is a correction applied to the meter reading: value * gain + offset. It is kept in
+`2:/Settings/USERCAL.BIN`, not in the settings page; the factory calibration is not changed. Entry:
+function (u8, DMM_FUNCTION code, 7 for either temperature unit), sub-function (u8), unit step (u8),
+decimal places (u8 0..4), gain (f32, 0.9..1.1), offset (f32, in the shown unit, °C for temperature,
+at most 1000 counts of the last place). File: "UCAL", version 1 (u8), entry count (u8), 0 (u16), the
+entries, 7 shortcut bytes, 0, sum of all preceding bytes (u32).
 
 ### 4.9 Screen
 
@@ -208,7 +238,7 @@ the physical keys are not part of the firmware; this table gives the function on
 | 0x71 | FILE_READ | offset (u32), path (at most 95 characters) | file size (u32), then up to 500 bytes from the offset; the file stays open while the host reads it in order (same path, next offset) and is closed at its end or by any other command |
 | 0x72 | FILE_WRITE | offset (u32), total (u32), path (zero-terminated), data | - ; offset 0 creates or truncates the file; each further chunk continues at the bytes written so far; the file is closed when the total is reached; status 6 for a path that is neither on `2:` nor exactly `3:/System file/` + a picture number 1..199 without leading zero + `.jpg` |
 | 0x73 | FILE_DELETE | path (at most 95 characters) | - (a file or an empty directory on `2:`, or a picture `3:/System file/NNN.jpg` named as for FILE_WRITE; status 5 when it is still there afterwards, 6 for any other path) |
-| 0x74 | DRIVE | on (u8) | - (shares the drive with the host: UI page 7 and the configuration with mass storage) |
+| 0x74 | DRIVE | on (u8) | - (shares the drive with the host: UI page 7 and the configuration with mass storage; calibration mode and an open trend page are ended first, status 4 when the key task does not take that job) |
 
 Paths: `2:/DIR/NAME.EXT`, long names allowed. Drive 3: holds the meter's own system files: FILE_LIST
 and FILE_READ may read all of it; FILE_WRITE and FILE_DELETE may only write or delete the user-interface pictures

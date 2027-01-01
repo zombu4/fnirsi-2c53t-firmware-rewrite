@@ -845,7 +845,7 @@ send_state_message_sequence:
 	.short (.L08012bbe - .L0801292a)/2
 	.short (.L08012c2a - .L0801292a)/2
 	.short (.L08012c2e - .L0801292a)/2
-	.short (.L08012cce - .L0801292a)/2	@ state 8: nothing (V1.2.0: 0, 0x2c for the language page)
+	.short (.L_send_trend - .L0801292a)/2	@ state 8: the trend page (V1.2.0: 0, 0x2c for the language page)
 	.short (.L08012c32 - .L0801292a)/2
 .L0801293e:
 	movs r1, #0
@@ -1166,7 +1166,9 @@ send_state_message_sequence:
 .L08012cce:
 	add sp, #8
 	pop {r4, r5, r7, pc}
-	.short 0x0000	@ padding
+.L_send_trend:
+	bl trend_post		@ trend.s: TR_CODE_SYNC
+	b.n .L08012cce
 
 @ ----------------------------------------------------------------------------
 @ fn_0803da50 - No parameters; never returns.
@@ -1174,7 +1176,7 @@ send_state_message_sequence:
 @ &local,0) (timeout 0); when it returns 1 it calls the code pointer at
 @ 0x0804be74+4*local (table of 45 pointers 0x0804be74..0x0804bf27, no bounds
 @ check); otherwise calls fn_0804206c(*0x20002d80) and, when that returns 0 and
-@ the byte 0x20001060 is 2, calls queue_send_timeout(*0x20002d80,0,0); then
+@ the byte 0x20001060 is 2 (or 8, the trend page), calls queue_send_timeout(*0x20002d80,0,0); then
 @ receives again with queue_receive_timeout(*0x20002d6c,&local,0xffffffff)
 @ (wait forever) and dispatches the byte when it returns 1, repeating
 @ otherwise. This rewrite: the wait is menu_anim_wait's (ANIM_TICKS on the main menu) and a wait
@@ -1214,7 +1216,7 @@ fn_0803da50:
 	ldr r0, [r7, #0x0]
 	bl fn_0804206c
 	cbnz r0, .L0803daaa
-	ldrb.w r0, [r8, #0xf68]
+	bl trend_page_scope		@ byte 0x20001060, the trend page (8) reading as 2 (trend.s)
 	cmp r0, #2
 	bne.n .L0803daaa
 	ldr r0, [r7, #0x0]

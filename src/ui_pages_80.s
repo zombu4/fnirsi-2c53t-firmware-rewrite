@@ -339,7 +339,7 @@ fn_0801f8e0:
 	movw	r0, #0xf8
 	movt	r0, #0x2000
 	ldrb.w	r1, [r0, #0xe58]	@ byte 0x20000f50
-	ldrb.w	r0, [r0, #0xe59]	@ byte 0x20000f51
+	bl	wave_picture_shape	@ byte 0x20000f51, 0 for a wave file (wavefiles.s)
 	mvn.w	r2, #0xc		@ r2 = -13
 	movw	r4, #0x8360
 	smlabb	r0, r1, r2, r0

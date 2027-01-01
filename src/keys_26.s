@@ -138,6 +138,8 @@ fn_08009c78:
 .L08009d78:
 	cmp r1, #9
 	beq.n .L08009ce6
+	cmp r1, #8		@ the trend page: as the scope menu
+	beq.n .L08009ce6
 	cmp r1, #0
 	bne.w .L08009ef4
 	lsls r0, r0, #0x18
@@ -1311,6 +1313,11 @@ fn_080406c8:
 	strb.w r3, [r1, #0xf70]
 	strb.w r2, [r1, #0xdb1]
 	strb.w r3, [r1, #0xdb2]
+	ldrb.w r12, [r1, #0xf68]	@ trend page (8, src/trend.s): no auto shutdown
+	and r12, r12, #0x7f
+	cmp.w r12, #8
+	it eq
+	moveq r0, #0
 	cbz r0, .L08040720
 	ldrh.w r2, [r1, #0xf6c]
 	cmp r0, #3

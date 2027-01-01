@@ -666,6 +666,7 @@ draw_arc_gauge:
 	str	r7, [sp, #0xc]
 	bl	draw_wrapped_text_in_box
 .L0801638e:
+	bl	usercal_mark_draw	@ usercal.s: "CAL" while a calibration entry corrects the reading
 	add	sp, #0x38
 	vpop	{d8, d9, d10, d11, d12, d13, d14, d15}
 	add	sp, #4

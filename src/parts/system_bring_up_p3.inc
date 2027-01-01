@@ -226,8 +226,8 @@
 	movt	r7, #0x2000
 	movt	r0, #:upper16:fn_08040008
 	adr.w	r1, .L0802db54
-	movs	r2, #0x80
-	movs	r3, #4
+	movs	r2, #0xC0		@ words (V1.2.0: 0x80; leaving the trend page runs key 15's handler
+	movs	r3, #4			@ below three more frames, tests/test_stack_depth.py)
 	str	r7, [sp]
 	bl	fn_080426a0
 	movw	r7, #0x2d98
