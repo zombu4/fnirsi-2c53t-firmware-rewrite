@@ -33,6 +33,21 @@ The scope menu item "Decode" is now **Tools**:
 | Chip bus | SWD, I3C, 1-Wire |
 | SW trigger | runt, pulse width, rise / fall time, video |
 
+<p align="center">
+  <img src="docs/screenshots/eye.gif" alt="Eye diagram building up" width="400">
+  <img src="docs/screenshots/bode.gif" alt="Bode sweep" width="400">
+</p>
+
+| | |
+|---|---|
+| ![Tools menu](docs/screenshots/tool_menu.png) | ![Meter box](docs/screenshots/meter_box.png) |
+| ![Zoom view](docs/screenshots/zoom.png) | ![Bode plot](docs/screenshots/bode.png) |
+| ![Capacitor ESR](docs/screenshots/esr.png) | ![UART send](docs/screenshots/uart_send.png) |
+| ![Eye diagram](docs/screenshots/eye.png) | ![UART decoder](docs/screenshots/decoder_uart.png) |
+| ![Software trigger](docs/screenshots/sw_trigger.png) | |
+
+<sub>Rendered in an emulator by the firmware's own drawing code, with synthetic signals.</sub>
+
 Also fixed: the trend view trigger mode, a calibration text, the USB task stack size, and several USB drive and file-write issues.
 
 Tested in the emulator; meter checks are still open. Details and limits: **[docs/FEATURES.md](docs/FEATURES.md)**.
